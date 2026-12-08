@@ -147,6 +147,11 @@ void tina4_ios_open_url(const char *url) {
     // resolve a relative <img src="assets/…"> against the app bundle (where the
     // project's assets are bundled) — the iOS analogue of Android's asset base.
     tina4_set_asset_base([[NSBundle mainBundle] resourcePath].UTF8String);
+    // app data (the key-value store) lives in Application Support: kept across
+    // launches and updates, backed up, never shown in the Files app.
+    NSString *data = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,
+                                                          NSUserDomainMask, YES) firstObject];
+    if (data) tina4_set_data_dir(data.UTF8String);
     tina4_set_html(html.UTF8String);
     [self setNeedsDisplay];
 }

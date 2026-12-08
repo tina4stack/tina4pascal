@@ -12,6 +12,7 @@ enum { TINA_NONE = 0, TINA_SHOW_KBD = 1, TINA_HIDE_KBD = 2, TINA_FLING = 3,
        TINA_AUDIO_TOGGLE = 8 };
 
 void tina4_set_html(const char *html);
+void tina4_set_data_dir(const char *dir);          // writable folder for the key-value store
 void tina4_set_asset_base(const char *dir);        // base for relative <img src="assets/…">
 void tina4_frame_region(void *cgcontext, int w, int h, float density);  // repaint only the animated region
 int  tina4_anim_region(float *x, float *y, float *w, float *h);          // 1 + region (points) if confined, else 0

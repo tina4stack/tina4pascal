@@ -43,6 +43,12 @@ function  CacheCount: Integer;
 { Point the store at the app's writable data directory (from the shell). Loads
   any existing store. Call once at startup, before the first Store* call. }
 procedure StoreInit(const DataDir: string);
+{ The store file's path, '' while the store is memory-only (no StoreInit yet). }
+function  StorePath: string;
+{ The per-user folder a desktop app keeps its data in: ~/Library/Application
+  Support/<AppName> on macOS, the platform config dir elsewhere. Phone hosts
+  pass their own (Application Support on iOS, filesDir on Android). }
+function  AppDataDir(const AppName: string): string;
 procedure StoreSet(const Key, Value: string);
 function  StoreGet(const Key: string; out Value: string): Boolean;
 function  StoreGetDef(const Key, Default: string): string;
@@ -213,10 +219,30 @@ procedure StoreInit(const DataDir: string);
 begin
   if GStore = nil then GStore := TDictionary<string, string>.Create;
   if DataDir <> '' then
-    GStorePath := IncludeTrailingPathDelimiter(DataDir) + 'tina4store.dat'
+  begin
+    // a fresh install has no data folder yet: make it, or every flush fails
+    if not DirectoryExists(DataDir) then ForceDirectories(DataDir);
+    GStorePath := IncludeTrailingPathDelimiter(DataDir) + 'tina4store.dat';
+  end
   else
     GStorePath := '';
   StoreLoad;
+end;
+
+function StorePath: string;
+begin
+  Result := GStorePath;
+end;
+
+function AppDataDir(const AppName: string): string;
+begin
+  {$IFDEF DARWIN}
+  Result := IncludeTrailingPathDelimiter(GetUserDir) + 'Library/Application Support/' + AppName;
+  {$ELSE}
+  Result := ExcludeTrailingPathDelimiter(GetAppConfigDir(False));
+  if AppName <> '' then
+    Result := IncludeTrailingPathDelimiter(ExtractFileDir(Result)) + AppName;
+  {$ENDIF}
 end;
 
 procedure EnsureStore;

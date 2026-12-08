@@ -46,6 +46,10 @@ public class Tina4View extends View implements Runnable,
 
     /** Base dir a relative &lt;img src="assets/…"&gt; resolves against (filesDir). */
     public void setAssetBase(String dir) { nativeSetAssetBase(dir); }
+    private native void nativeSetDataDir(String dir);    // folder for the key-value store
+
+    /** Writable folder the key-value store keeps its file in (filesDir). */
+    public void setDataDir(String dir) { nativeSetDataDir(dir); }
     private native int  nativeWantsKeyboard();
     private native void nativeBlur();
     private native int  nativeBlinkCaret();

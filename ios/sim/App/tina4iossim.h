@@ -28,5 +28,7 @@ int  tina4sim_native_touch(int action, float x, float y);
 // Advance animations/flings by real elapsed time; call once per display frame.
 // Non-zero while something is still moving.
 int  tina4sim_native_tick(void);
+// The app's writable data folder (Application Support) for the key-value store.
+void tina4sim_native_set_data_dir(const char *dir);
 
 #endif

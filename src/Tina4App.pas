@@ -29,7 +29,7 @@ procedure RunApp(const Title, TemplateDir, Template, JsonContext, IconPath: stri
 implementation
 
 uses
-  SysUtils, Classes, Tina4CanvasPdf, Tina4Events,
+  SysUtils, Classes, Tina4CanvasPdf, Tina4Events, Tina4Services,
 {$IFDEF WINDOWS}
   Windows, ShlObj, ActiveX, Tina4RenderBackend, Tina4ShellWin, Tina4ShellWinD2D, Tina4Interact;
 {$ENDIF}
@@ -39,6 +39,15 @@ uses
 {$IFDEF DARWIN}
   Tina4RenderBackend, Tina4ShellCocoa, Tina4Interact, Tina4LocationMacOS;
 {$ENDIF}
+
+{ Give the key-value store a home the first time a windowed app starts, unless
+  the app already chose one: <per-user app data>/<exe name>/tina4store.dat.
+  Without this the store lives in memory only and is lost on quit. }
+procedure InitAppStore;
+begin
+  if StorePath = '' then
+    StoreInit(AppDataDir(ChangeFileExt(ExtractFileName(ParamStr(0)), '')));
+end;
 
 { Render the requested template into the engine's DOM. TinaRenderTemplate takes
   the template TEXT (with {% include %}/{% extends %} resolved from the template
@@ -572,6 +581,7 @@ begin
     GCanvas := TWinCanvas.Create;
     TinaInit(GCanvas);
   end;
+  InitAppStore;
   LoadUI(TemplateDir, Template, JsonContext);
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
   SetWindowTextW(GHwnd, PWideChar(cap));
@@ -698,6 +708,7 @@ begin
   XMapWindow(dpy, win);
   canvas := TX11Canvas.Create(dpy, scr, gc);
   TinaInit(canvas);
+  InitAppStore;
   LoadUI(TemplateDir, Template, JsonContext);
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
   while True do
@@ -828,6 +839,7 @@ begin
   GDriver.Shell := GShell;
   if (snap <> '') or (dk <> '') or (GScript <> '') then GShell.Headless := True;
   TinaInit(GShell.GetMeasuringCanvas);
+  if not GShell.Headless then InitAppStore;   // headless runs never touch the user's saved data
   LoadUI(TemplateDir, Template, JsonContext);
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
   if overlay then TinaSetDebugOverlay(True);
