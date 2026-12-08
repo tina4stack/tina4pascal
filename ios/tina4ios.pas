@@ -17,7 +17,7 @@ uses
   ctypes, Math,
   CGContext, CGImage, CGColorSpace, CGDataProvider, CGGeometry,
   Tina4RenderBackend, Tina4ShellIOS, Tina4Interact, Tina4HTMLDom, Tina4Canvas2D, Tina4Http, Tina4HttpIOS,
-  Tina4ShareItems, Tina4ShareItemsIOS, Tina4Capabilities,
+  Tina4ShareItems, Tina4ShareItemsIOS, Tina4Capabilities, Tina4Services,
   Tina4Location, Tina4LocationIOS,
   ThreePascal, RamModel
   { A project's own units (declared as "appUnits" in tina4.json) are spliced in
@@ -103,6 +103,13 @@ procedure tina4_set_asset_base(Dir: PAnsiChar); cdecl;
 begin
   GAssetBase := string(Dir);
   if GCanvas <> nil then GCanvas.SetAssetBase(GAssetBase);
+end;
+
+{ The app's writable data folder (Application Support): the key-value store
+  (StoreSet/StoreGet) keeps its file there, so app data survives relaunches. }
+procedure tina4_set_data_dir(Dir: PAnsiChar); cdecl;
+begin
+  if StorePath = '' then StoreInit(string(Dir));   // an app that chose its own folder keeps it
 end;
 
 procedure tina4_set_html(Html: PAnsiChar); cdecl;
@@ -388,7 +395,7 @@ begin
 end;
 
 exports
-  tina4_set_html, tina4_set_asset_base, tina4_frame, tina4_set_safe_area, tina4_sheep_frame, tina4_frame_region, tina4_anim_region,
+  tina4_set_html, tina4_set_asset_base, tina4_set_data_dir, tina4_frame, tina4_set_safe_area, tina4_sheep_frame, tina4_frame_region, tina4_anim_region,
   tina4_touch, tina4_open_link_at, tina4_tick, tina4_anim_active, tina4_http_pending,
   tina4_wants_keyboard, tina4_blur, tina4_blink_caret, tina4_key,
   tina4_focus_kind, tina4_focus_next, tina4_set_file, tina4_set_photo, tina4_set_recording,

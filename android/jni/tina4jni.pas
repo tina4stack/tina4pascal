@@ -16,7 +16,7 @@ uses
   jni,
   Tina4RenderBackend, Tina4ShellAndroid, Tina4Interact,
   Tina4Http, Tina4HttpAndroid, Tina4NotifyAndroid, Tina4ShareItems,
-  Tina4Capabilities,
+  Tina4Capabilities, Tina4Services,
   Tina4Location,
   Tina4LocationAndroid,
   Tina4ShareItemsAndroid,
@@ -230,6 +230,13 @@ begin
   if GCanvas <> nil then GCanvas.SetAssetBase(GAssetBase);
 end;
 
+{ The app's writable data folder (filesDir): the key-value store keeps its file
+  there, so app data survives relaunches. }
+procedure Java_com_tina4_pascal_Tina4View_nativeSetDataDir(Env: PJNIEnv; This: jobject; Dir: jstring); cdecl;
+begin
+  if StorePath = '' then StoreInit(JToStr(Env, Dir));   // an app that chose its own folder keeps it
+end;
+
 procedure Java_com_tina4_pascal_Tina4View_nativeBlur(Env: PJNIEnv; This: jobject); cdecl;
 begin
   TinaBlurInput;
@@ -371,6 +378,7 @@ exports
   Java_com_tina4_pascal_Tina4View_nativeTick,
   Java_com_tina4_pascal_Tina4View_nativeAnimActive,
   Java_com_tina4_pascal_Tina4View_nativeSetAssetBase,
+  Java_com_tina4_pascal_Tina4View_nativeSetDataDir,
   Java_com_tina4_pascal_Tina4View_nativeWantsKeyboard,
   Java_com_tina4_pascal_Tina4View_nativeBlur,
   Java_com_tina4_pascal_Tina4View_nativeBlinkCaret,

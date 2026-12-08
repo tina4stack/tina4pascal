@@ -121,7 +121,10 @@ if CacheGet('user', v) then ...        // False once expired
 CacheSweep;                            // drop expired now
 
 // persistent localStore (survives relaunch)
-StoreInit(DataDir);                    // once, shell's writable dir
+// every host calls StoreInit for you: phones use the app's private data
+// folder, desktop uses AppDataDir(<exe name>). Call StoreInit yourself only
+// to choose a different folder (before the UI loads).
+StorePath;                             // the store file, '' while memory-only
 StoreSet('token', 'abc123');
 token := StoreGetDef('token', '');
 StoreDelete('token');

@@ -76,6 +76,32 @@ begin
   keys := nil;
   DeleteFile(path); RemoveDir(dir);
 
+  // a fresh install: the host's data folder does not exist yet
+  dir := IncludeTrailingPathDelimiter(GetTempDir) + 'tina4store_fresh' + PathDelim + 'Application Support' + PathDelim + 'app';
+  path := IncludeTrailingPathDelimiter(dir) + 'tina4store.dat';
+  if FileExists(path) then DeleteFile(path);
+  if DirectoryExists(dir) then RemoveDir(dir);
+  StoreInit(dir);
+  Check(StorePath = path, 'store path points into the data folder');
+  try
+    StoreSet('lesson', 'passed');
+    Check(FileExists(path), 'first save creates the missing data folder');
+  except
+    Check(False, 'first save creates the missing data folder (raised)');
+  end;
+  StoreInit(dir);
+  Check(StoreGet('lesson', v) and (v = 'passed'), 'value survives a relaunch from a fresh folder');
+  DeleteFile(path); RemoveDir(dir);
+  RemoveDir(ExtractFileDir(dir));
+  RemoveDir(ExtractFileDir(ExtractFileDir(dir)));
+
+  StoreInit('');
+  Check(StorePath = '', 'no folder: memory-only store');
+  Check(ExtractFileName(AppDataDir('knightsmove')) = 'knightsmove', 'desktop data dir is named after the app');
+  {$IFDEF DARWIN}
+  Check(Pos('/Library/Application Support/', AppDataDir('knightsmove')) > 0, 'macOS data dir is under Application Support');
+  {$ENDIF}
+
   Writeln;
   Writeln(Passed, ' assertions passed, ', Failed, ' failed.');
   if Failed = 0 then begin Writeln('ALL TESTS PASS'); Halt(0); end

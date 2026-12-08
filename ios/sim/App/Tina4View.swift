@@ -38,6 +38,10 @@ final class Tina4View: UIView {
         if let res = Bundle.main.resourcePath {
             res.withCString { tina4sim_native_set_asset_base($0) }
         }
+        // app data (the key-value store) lives in Application Support
+        if let data = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            data.path.withCString { tina4sim_native_set_data_dir($0) }
+        }
         // a remote <img> downloads asynchronously (ImageLoader.m); repaint when it
         // lands so the shell decodes the now-cached file.
         imgObserver = NotificationCenter.default.addObserver(

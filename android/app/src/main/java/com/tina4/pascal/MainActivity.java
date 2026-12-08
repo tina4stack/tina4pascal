@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
         ImageLoader.init(getCacheDir(), view);   // async remote <img> cache + repaint
         extractAssets();                          // unpack APK assets → filesDir/assets/
         view.setAssetBase(getFilesDir().getAbsolutePath());  // relative <img src> base
+        view.setDataDir(getFilesDir().getAbsolutePath());    // key-value store (app data)
         // "@demo" = built-in interactive demo; an asset name renders that page.
         view.setHtml(loadAsset("showcase.html"));
     }

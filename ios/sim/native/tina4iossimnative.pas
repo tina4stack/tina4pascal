@@ -29,6 +29,7 @@ uses
   Tina4ShellIOS,
   Tina4Interact,
   Tina4ShareItems,
+  Tina4Services,
   Tina4ShareItemsIOS,
   Tina4Capabilities,
   Tina4Location,
@@ -97,6 +98,12 @@ end;
 
 { Advance time-driven content (animations, flings) by real elapsed time; call
   once per display frame. Non-zero while something is still moving. }
+{ The app's writable data folder: the key-value store keeps its file there. }
+procedure tina4sim_native_set_data_dir(Dir: PAnsiChar); cdecl;
+begin
+  if StorePath = '' then StoreInit(string(Dir));   // an app that chose its own folder keeps it
+end;
+
 function tina4sim_native_tick: cint; cdecl;
 begin
   Result := TinaTick;
@@ -115,7 +122,8 @@ exports
   tina4sim_native_set_html,
   tina4sim_native_frame,
   tina4sim_native_touch,
-  tina4sim_native_tick;
+  tina4sim_native_tick,
+  tina4sim_native_set_data_dir;
 
 begin
 end.
