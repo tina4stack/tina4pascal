@@ -191,6 +191,6 @@ Built from macOS only; the Windows CLI does not apply the store gate yet.
 - 2a4b882  Purchases: shared contract, entitlement cache, local-file adapter
 - 7559f1f  Purchases: App Store adapter (StoreKit 2) for device and Simulator
 - 543124f  Purchases: Google Play adapter, pinned Maven closure, opt-in per app
-- (this)   Purchases: Amazon Appstore adapter, one store per Android build
+- ead1cce  Purchases: Amazon Appstore adapter, one store per Android build
 
 ## Status: In progress
