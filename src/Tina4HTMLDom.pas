@@ -209,6 +209,7 @@ type
     end;
     FHasMediaRules: Boolean;
     FMediaW: Single;                   // current viewport width for @media eval
+    FMediaH: Single;                   // viewport height (0 = unknown → height/orientation permissive)
     FMediaDark: Boolean;               // prefers-color-scheme: dark active?
     procedure ParseFontFace(const DeclBlock: string);
     procedure ParseKeyframes(const Name, Inner: string);
@@ -230,7 +231,8 @@ type
     function CollectPseudoStyle(Tag: THTMLTag; const Which: string; Decls: TCSSDeclarations): Boolean;
     { Set the live @media evaluation context (viewport width + dark scheme).
       Call before a cascade pass; rules/vars behind @media react to it. }
-    procedure SetMediaContext(ViewportW: Single; Dark: Boolean);
+    procedure SetMediaContext(ViewportW: Single; Dark: Boolean); overload;
+    procedure SetMediaContext(ViewportW, ViewportH: Single; Dark: Boolean); overload;
     { Does an @media condition currently hold? min-width/max-width +
       prefers-color-scheme: dark/light. Unknown features are permissive. }
     function MatchesMedia(const Cond: string): Boolean;
@@ -1099,6 +1101,14 @@ end;
 procedure TCSSStyleSheet.SetMediaContext(ViewportW: Single; Dark: Boolean);
 begin
   FMediaW := ViewportW;
+  FMediaH := 0;                     // height unknown: orientation/height features match
+  FMediaDark := Dark;
+end;
+
+procedure TCSSStyleSheet.SetMediaContext(ViewportW, ViewportH: Single; Dark: Boolean);
+begin
+  FMediaW := ViewportW;
+  FMediaH := ViewportH;
   FMediaDark := Dark;
 end;
 
@@ -1271,6 +1281,19 @@ begin
       else if Pos('light', part) > 0 then begin if FMediaDark then Exit(False); end;
       Continue;
     end;
+    // orientation: landscape when wider than tall (CSS: width > height).
+    // Needs the viewport height; without it, stay permissive.
+    if Pos('orientation', part) > 0 then
+    begin
+      if FMediaH > 0 then
+        if Pos('landscape', part) > 0 then begin if FMediaW <= FMediaH then Exit(False); end
+        else if Pos('portrait', part) > 0 then begin if FMediaW > FMediaH then Exit(False); end;
+      Continue;
+    end;
+    if Pos('min-height', part) > 0 then
+    begin if (FMediaH > 0) and (FMediaH < MediaPx(part)) then Exit(False); Continue; end;
+    if Pos('max-height', part) > 0 then
+    begin if (FMediaH > 0) and (FMediaH > MediaPx(part)) then Exit(False); Continue; end;
     if Pos('min-width', part) > 0 then
     begin if FMediaW < MediaPx(part) then Exit(False); Continue; end;
     if Pos('max-width', part) > 0 then
@@ -4805,12 +4828,15 @@ begin
 
   if Decls.TryGetValue('min-width', Temp) and not ShouldSkip(Temp) then
     Style.MinWidth := ParseLength(Temp, Style.FontSize);
+  // max-width/max-height: none = no limit (-1), not ParseLength's 0
   if Decls.TryGetValue('max-width', Temp) and not ShouldSkip(Temp) then
-    Style.MaxWidth := ParseLength(Temp, Style.FontSize);
+    if SameText(Trim(Temp), 'none') then Style.MaxWidth := -1
+    else Style.MaxWidth := ParseLength(Temp, Style.FontSize);
   if Decls.TryGetValue('min-height', Temp) and not ShouldSkip(Temp) then
     Style.MinHeight := ParseLength(Temp, Style.FontSize);
   if Decls.TryGetValue('max-height', Temp) and not ShouldSkip(Temp) then
-    Style.MaxHeight := ParseLength(Temp, Style.FontSize);
+    if SameText(Trim(Temp), 'none') then Style.MaxHeight := -1
+    else Style.MaxHeight := ParseLength(Temp, Style.FontSize);
 
   if Decls.TryGetValue('letter-spacing', Temp) and not ShouldSkip(Temp) then
     Style.LetterSpacing := ParseLength(Temp, Style.FontSize);

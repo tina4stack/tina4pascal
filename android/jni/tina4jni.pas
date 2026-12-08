@@ -71,6 +71,7 @@ end;
 function JNI_OnLoad(VM: PJavaVM; Reserved: Pointer): jint; cdecl;
 begin
   GLinkVM := VM;
+  Tina4AndroidVM := VM;           // for adapters spliced in per app (purchases)
   Tina4SetLinkHandler(@AndroidOpenLink);
   InstallAndroidHttp(VM);
   InstallAndroidNotify(VM);       // notify.show → Java Tina4Notify → NotificationManager
@@ -403,7 +404,11 @@ exports
   Java_com_tina4_pascal_Tina4Location_nativeLocationResult,
   Java_com_tina4_pascal_Http_nativeHttpResult,
   Java_com_tina4_pascal_ImageLoader_nativeImageReady,
-  JNI_OnLoad;
+  JNI_OnLoad
+  { JNI natives of units spliced in per app (FPC only exports from the
+    library file): the android build writes ", Name, Name" here, e.g. the
+    Play purchases adapter's when the app sells. Empty by default. }
+  {$I app_exports.inc} ;
 
 begin
 end.

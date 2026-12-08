@@ -33,7 +33,9 @@ uses
   Tina4ShareItemsIOS,
   Tina4Capabilities,
   Tina4Location,
-  Tina4LocationIOS
+  Tina4LocationIOS,
+  Tina4Purchases,
+  Tina4PurchasesIOS     // App Store purchases (StoreKit 2, ios/app/Tina4Store.swift)
   {$I app_units.inc} ;
 
 var

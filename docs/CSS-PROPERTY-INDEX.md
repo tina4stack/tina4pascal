@@ -184,7 +184,7 @@ Status: ✅ Supported · 🟡 Partial (caveat noted) · 📦 Parsed-only (in
 |---|---|---|
 | `--custom` + var() | ✅ | scoped 2-pass, fallback + recursion (colours included) |
 | calc() | ✅ | full expression eval: `+ − × ÷` with precedence + parens, px/em/rem/pt/vw/vh/vmin/vmax. `%` is resolved against the container for width/height (deferred to layout); in other properties a %-term is treated as 0 |
-| `@media` (in `<style>`) | ✅ | min/max-width breakpoints + `prefers-color-scheme` dark (incl. dark `:root` var swaps), live via `SetMediaContext` |
+| `@media` (in `<style>`) | ✅ | min/max-width and min/max-height breakpoints, `orientation: landscape/portrait` (landscape = wider than tall), `prefers-color-scheme` dark (incl. dark `:root` var swaps), live via `SetMediaContext(W, H, Dark)`. Unknown features match (permissive) |
 | `@font-face` | ✅ | downloadable fonts: parse family + `src url()`, fetch (async/disk-cached like `<img>`) + register on all 3 shells (Cocoa/iOS CoreText, Android Typeface); CSS family aliased to the face's real name |
 | `@keyframes` | ✅ | parsed into named stops; drives `animation` |
 | `@supports` | ✅ | feature query evaluated at parse time (`and`/`or`/`not`, parenthesised tests); the block's rules apply only if supported. The oracle answers yes for our broad feature set and no for the props we still lack. Nests inside `@media` |

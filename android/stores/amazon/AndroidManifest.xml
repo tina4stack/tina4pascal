@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Amazon Appstore SDK (IAP v3) manifest needs. The SDK is a plain jar with no
+     manifest of its own, so the build merges this fragment like a library's.
+     Source: Amazon "Implement Appstore SDK IAP". -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.amazon.device.iap">
+    <!-- Android 11+: package visibility for the Appstore and App Tester -->
+    <queries>
+        <package android:name="com.amazon.venezia" />
+        <package android:name="com.amazon.sdktestclient" />
+    </queries>
+    <application>
+        <!-- delivers the Appstore's purchase broadcasts to PurchasingListener -->
+        <receiver android:name="com.amazon.device.iap.ResponseReceiver"
+            android:exported="true"
+            android:permission="com.amazon.inapp.purchasing.Permission.NOTIFY">
+            <intent-filter>
+                <action android:name="com.amazon.inapp.purchasing.NOTIFY" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

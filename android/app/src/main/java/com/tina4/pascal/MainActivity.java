@@ -106,6 +106,11 @@ public class MainActivity extends Activity {
     }
 
     /** Open an external URL from the Tina4Pascal HTML link handler. */
+    /** The running activity and its engine view, for bridges that start work
+     *  from native code (Tina4Billing). Null before onCreate. */
+    static MainActivity current() { return instance; }
+    static Tina4View currentView() { return instance == null ? null : instance.view; }
+
     public static void openExternalUrl(final String url) {
         Log.i("Tina4Link", "openExternalUrl(" + url + ")");
         final MainActivity activity = instance;

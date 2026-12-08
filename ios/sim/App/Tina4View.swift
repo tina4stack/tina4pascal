@@ -19,6 +19,11 @@ final class Tina4View: UIView {
         super.init(frame: frame)
         backgroundColor = .black
         isOpaque = true
+        // native results that change the page (App Store purchases) ask for a repaint
+        NotificationCenter.default.addObserver(forName: Notification.Name("Tina4Redraw"),
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.setNeedsDisplay()
+        }
     }
     required init?(coder: NSCoder) { super.init(coder: coder) }
 

@@ -30,6 +30,7 @@ implementation
 
 uses
   SysUtils, Classes, Tina4CanvasPdf, Tina4Events, Tina4Services,
+  Tina4Purchases, Tina4PurchasesLocal,
 {$IFDEF WINDOWS}
   Windows, ShlObj, ActiveX, Tina4RenderBackend, Tina4ShellWin, Tina4ShellWinD2D, Tina4Interact;
 {$ENDIF}
@@ -47,6 +48,9 @@ procedure InitAppStore;
 begin
   if StorePath = '' then
     StoreInit(AppDataDir(ChangeFileExt(ExtractFileName(ParamStr(0)), '')));
+  // desktop has no app store: purchases use the local ledger next to the
+  // store (Tina4PurchasesLocal), unless the app installed its own adapter
+  if not Tina4HasPurchaseAdapter then InstallLocalPurchases;
 end;
 
 { Render the requested template into the engine's DOM. TinaRenderTemplate takes
@@ -840,6 +844,9 @@ begin
   if (snap <> '') or (dk <> '') or (GScript <> '') then GShell.Headless := True;
   TinaInit(GShell.GetMeasuringCanvas);
   if not GShell.Headless then InitAppStore;   // headless runs never touch the user's saved data
+  // headless purchases stay in memory (no store file, no ledger) so scripts
+  // can buy and restore without leaving anything behind
+  if GShell.Headless and not Tina4HasPurchaseAdapter then InstallLocalPurchases;
   LoadUI(TemplateDir, Template, JsonContext);
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
   if overlay then TinaSetDebugOverlay(True);

@@ -103,14 +103,22 @@ id / version, bundling `--dump-html` as the UI.
   relative `<img src="assets/…">` resolves against the bundle `resourcePath`
   (`tina4_set_asset_base`, the iOS analogue of Android's asset base).  ✅
   *(verified: the built .app contains `assets/icon.png`)*
-- `tina4pascal release ios` → `xcodebuild archive` → `-exportArchive` (app-store)
-  → signed **IPA**. Wired ✅ — needs an Apple **Team ID** (`TINA4_IOS_TEAM` /
-  `tina4.json ios.team`) + a distribution cert & provisioning profile.  ⬜ *(runs
-  with your Apple account)*
-- `tina4pascal publish ios` → `xcrun altool --upload-app` to App Store Connect.
-  Wired ✅ — needs an **ASC API key** (`TINA4_ASC_KEY_ID` + `TINA4_ASC_ISSUER` +
-  the `.p8` in `~/.appstoreconnect/private_keys/`). TestFlight = upload + enable
-  the beta; App Store = submit for review.  ⬜ *(runs with your ASC key)*
+- **iPhone / iPad** — `tina4.json` `"ios": {"devices": "universal"}` builds for
+  iPhone + iPad (TARGETED_DEVICE_FAMILY `1,2`, and the four iPad orientations
+  App Store validation requires); the default `"iphone"` builds iPhone-only.
+  Use `@media (orientation: landscape)` / `min-width` to lay out the iPad.  ✅
+- `tina4pascal release ios` → `xcodebuild archive` → `-exportArchive`
+  (app-store-connect, `-allowProvisioningUpdates` so Xcode creates the
+  distribution cert + profile on first run) → signed **IPA**. Needs an Apple
+  **Team ID** (`TINA4_IOS_TEAM` / `tina4.json ios.team`) and an Apple ID signed
+  in to Xcode.  ✅ *(verified: Knight's Tour 1.0.0)*
+- `tina4pascal publish ios` → uploads to App Store Connect. With
+  `TINA4_ASC_KEY_ID` + `TINA4_ASC_ISSUER` (+ the `.p8` in
+  `~/.appstoreconnect/private_keys/`) it uses `xcrun altool` (CI); without
+  them it uploads the archive with the Xcode account. The app record must
+  exist in App Store Connect first, and every upload needs a new
+  `versionCode` (build number). TestFlight = upload + add testers; App Store
+  = submit for review.  ✅
 
 ## What a user must supply for the stores (checklist)
 - **Play**: a Google Play Developer account; a **release keystore** (`tina4pascal

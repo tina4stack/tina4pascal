@@ -88,6 +88,9 @@ void tina4_ios_open_url(const char *url) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.contentMode = UIViewContentModeRedraw;   // redraw on resize/rotate
+        // native results that change the page (App Store purchases) ask for a repaint
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"Tina4Redraw" object:nil
+            queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { [self setNeedsDisplay]; }];
         self.multipleTouchEnabled = NO;
         self.clipsToBounds = YES;                      // keep video views inside the view
         self.canvasTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(canvasTapRecognized:)];
