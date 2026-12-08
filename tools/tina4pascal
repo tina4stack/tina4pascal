@@ -1018,6 +1018,11 @@ proj_ios_stage() {
   ibundle="$(jget bundleId "$(bundle_id_for "$iname")")"
   iteam="$(ios_team)"    # env wins, else tina4.json ios.team (see ios_team)
   ivname="$(jget versionName 1.0)"; ivcode="$(jget_num versionCode 1)"
+  # tina4.json "ios":{"devices":"iphone"|"universal"} — default iPhone only
+  case "$(jget devices iphone)" in
+    universal|ipad|iphone,ipad) ifamily="1,2" ;;
+    *)                          ifamily="1" ;;
+  esac
   # stage the reference iOS host, then build the ENGINE from the STAGED copy so a
   # project's own action units splice in without touching the repo.
   rm -rf "$ihost"; mkdir -p "$ihost"; cp -R "$ROOT/ios/." "$ihost/"
@@ -1063,6 +1068,7 @@ proj_ios_stage() {
       -e "s#MARKETING_VERSION: .*#MARKETING_VERSION: \"$ivname\"#" \
       "$ROOT/ios/project.yml" > "$ihost/project.yml"
   [ -n "$iteam" ] && sed -i.bak "s#DEVELOPMENT_TEAM: .*#DEVELOPMENT_TEAM: \"$iteam\"#" "$ihost/project.yml" && rm -f "$ihost/project.yml.bak"
+  sed -i.bak "s#TARGETED_DEVICE_FAMILY: .*#TARGETED_DEVICE_FAMILY: \"$ifamily\"#" "$ihost/project.yml" && rm -f "$ihost/project.yml.bak"
   # add a folder-reference source for app/assets (preserves the assets/ subdir in
   # the bundle) and exclude it from the recursive app source. python keeps the
   # YAML edit robust.
@@ -1089,6 +1095,15 @@ PYEOF
     plutil -replace CFBundleName -string "$ititle" "$ihost/app/Info.plist" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $ivname" "$ihost/app/Info.plist" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $ivcode" "$ihost/app/Info.plist" 2>/dev/null || true
+    # iPad: App Store validation rejects a universal app that doesn't list all
+    # four orientations for iPad (multitasking). iPhone keeps its portrait list.
+    if [ "$ifamily" = "1,2" ]; then
+      plutil -remove 'UISupportedInterfaceOrientations~ipad' "$ihost/app/Info.plist" 2>/dev/null || true
+      plutil -insert 'UISupportedInterfaceOrientations~ipad' -array "$ihost/app/Info.plist"
+      for o in Portrait PortraitUpsideDown LandscapeLeft LandscapeRight; do
+        plutil -insert 'UISupportedInterfaceOrientations~ipad' -string "UIInterfaceOrientation$o" -append "$ihost/app/Info.plist"
+      done
+    fi
   fi
   ( cd "$ihost" && xcodegen >/dev/null ) || die "xcodegen failed"
 }
@@ -1112,6 +1127,7 @@ proj_ios_build() {
 
 # `release ios` — signed .xcarchive → App Store .ipa. Needs an Apple team +
 # provisioning (TINA4_IOS_TEAM or tina4.json ios.team). Upload with `publish ios`.
+# tina4.json "ios":{"devices":"universal"} builds for iPhone + iPad.
 proj_ios_release() {
   [ -n "$(ios_team)" ] || die "set TINA4_IOS_TEAM (your Apple Team ID) or \"ios\":{\"team\":\"…\"} in tina4.json for a signed release"
   proj_ios_stage    # sets ihost/iname/ibundle/iwork/iteam
@@ -1125,14 +1141,17 @@ proj_ios_release() {
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>method</key><string>app-store</string>
+  <key>method</key><string>app-store-connect</string>
   <key>teamID</key><string>$iteam</string>
   <key>destination</key><string>export</string>
 </dict></plist>
 PLIST
   say "${D}xcodebuild -exportArchive → IPA${Z}"
+  # -allowProvisioningUpdates: lets Xcode create the Apple Distribution
+  # certificate + App Store profile on first export (otherwise it fails).
+  rm -rf "$iwork/export"
   xcodebuild -exportArchive -archivePath "$arch" -exportPath "$iwork/export" \
-    -exportOptionsPlist "$iwork/exportOptions.plist" 2>&1 | grep -qE "EXPORT SUCCEEDED" \
+    -exportOptionsPlist "$iwork/exportOptions.plist" -allowProvisioningUpdates 2>&1 | grep -qE "EXPORT SUCCEEDED" \
     || die "export failed"
   ipa="$(find "$iwork/export" -maxdepth 1 -name '*.ipa' | head -1)"
   [ -n "$ipa" ] && cp "$ipa" "$iwork/$iname.ipa"
@@ -1459,7 +1478,7 @@ cmd_test() {
   need_fpc
   fail=0
   clean_src_units   # never let a stray src/*.ppu shadow an engine edit
-  for t in dom keyframe_anim resizedom sparkstress highlight codearea codefold flexrebuild includes qr svg svg_currentcolor picture canvas_arcto canvas_text hover_ancestors small_percent services http docs frond pseudo media webp pdf scanner barcode crypto auth rbacui authflow secrets ssoflow share_items location iframe; do
+  for t in dom keyframe_anim resizedom sparkstress highlight codearea codefold flexrebuild includes qr svg svg_currentcolor picture canvas_arcto canvas_text hover_ancestors small_percent margin_auto services http docs frond pseudo media webp pdf scanner barcode crypto auth rbacui authflow secrets ssoflow share_items location iframe; do
     [ -f "$ROOT/tests/test_$t.pas" ] || continue
     o="$BUILD/test/$t"; mkdir -p "$o"
     "$FPC" -Mdelphi -Fu"$SRC" -FE"$o" -FU"$o" "$ROOT/tests/test_$t.pas" >/dev/null 2>&1 \
@@ -1843,14 +1862,40 @@ proj_publish_android() {
 # (or point TINA4_ASC_KEY at it) — all SECRETS, never committed.
 proj_publish_ios() {
   name="$(jget name "$(basename "$PWD")")"; ipa="$PWD/build/ios/$name.ipa"
-  [ -f "$ipa" ] || die "no IPA — run: tina4pascal release ios"
-  : "${TINA4_ASC_KEY_ID:?set TINA4_ASC_KEY_ID (App Store Connect API key id)}"
-  : "${TINA4_ASC_ISSUER:?set TINA4_ASC_ISSUER (App Store Connect issuer id)}"
+  arch="$PWD/build/ios/$name.xcarchive"
   command -v xcrun >/dev/null 2>&1 || die "Xcode command-line tools required"
-  say "→ xcrun altool --upload-app (App Store Connect)…"
-  xcrun altool --upload-app -f "$ipa" --type ios \
-    --apiKey "$TINA4_ASC_KEY_ID" --apiIssuer "$TINA4_ASC_ISSUER" \
-    || die "upload failed (key in ~/.appstoreconnect/private_keys/AuthKey_<id>.p8 ? app registered?)"
+  if [ -n "${TINA4_ASC_KEY_ID:-}" ]; then
+    # CI / headless: App Store Connect API key
+    [ -f "$ipa" ] || die "no IPA — run: tina4pascal release ios"
+    : "${TINA4_ASC_ISSUER:?set TINA4_ASC_ISSUER (App Store Connect issuer id)}"
+    say "→ xcrun altool --upload-app (App Store Connect API key)…"
+    xcrun altool --upload-app -f "$ipa" --type ios \
+      --apiKey "$TINA4_ASC_KEY_ID" --apiIssuer "$TINA4_ASC_ISSUER" \
+      || die "upload failed (key in ~/.appstoreconnect/private_keys/AuthKey_<id>.p8 ? app registered?)"
+  else
+    # Desktop: upload the signed archive with the Apple ID signed in to Xcode
+    # (Settings → Accounts) — no API key needed.
+    [ -d "$arch" ] || die "no archive — run: tina4pascal release ios"
+    iteam="$(ios_team)"
+    [ -n "$iteam" ] || die "set TINA4_IOS_TEAM or tina4.json ios.team"
+    cat > "$PWD/build/ios/uploadOptions.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>method</key><string>app-store-connect</string>
+  <key>teamID</key><string>$iteam</string>
+  <key>destination</key><string>upload</string>
+</dict></plist>
+PLIST
+    say "→ uploading with the Xcode account (no TINA4_ASC_KEY_ID set)…"
+    rm -rf "$PWD/build/ios/upload"
+    out="$(xcodebuild -exportArchive -archivePath "$arch" -exportPath "$PWD/build/ios/upload" \
+      -exportOptionsPlist "$PWD/build/ios/uploadOptions.plist" -allowProvisioningUpdates 2>&1)"
+    printf '%s\n' "$out" | grep -qE "Upload succeeded|EXPORT SUCCEEDED" || {
+      printf '%s\n' "$out" | grep -E "error|Invalid" | head -5
+      die "upload failed (signed in to Xcode? app record created in App Store Connect? build number already used?)"
+    }
+  fi
   ok "uploaded to App Store Connect — enable it in TestFlight, or submit for App Store review"
 }
 

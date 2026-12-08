@@ -15,7 +15,6 @@ settings:
   base:
     DEVELOPMENT_TEAM: "5CSH5U4F8F"        # Apple Development team (change to yours)
     CODE_SIGN_STYLE: Automatic
-    TARGETED_DEVICE_FAMILY: "1"           # iPhone
 targets:
   Tina4Pascal:
     type: application
@@ -26,6 +25,11 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: app/Info.plist
+        # Device family lives at TARGET level: xcodegen writes a target default
+        # of "1,2" that would override a project-level value. "1" = iPhone; a
+        # project's tina4.json "ios":{"devices":"universal"} makes it "1,2"
+        # (and adds the 4 iPad orientations App Store validation requires).
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: com.tina4.pascal
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon   # app/Assets.xcassets/AppIcon
         # link the Pascal engine + the Apple C frameworks it uses

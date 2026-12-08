@@ -1310,7 +1310,7 @@ begin
     end;
     Inc(i);
   end;
-  GSheet.SetMediaContext(W, GDarkMode);   // @media: viewport width + dark scheme
+  GSheet.SetMediaContext(W, GViewH, GDarkMode);   // @media: viewport width + dark scheme
   LoadFontFaces;                          // @font-face: register downloadable fonts
   GEngine := TLayoutEngine.Create(GCanvas, GSheet);
   GRoot := GEngine.Build(GParser.Root, W, GViewH);
@@ -1328,7 +1328,7 @@ begin
   if GParser = nil then begin ParseDoc(W); Exit; end;
   if GEngine <> nil then FreeAndNil(GEngine);
   if GRoot <> nil then FreeAndNil(GRoot);
-  GSheet.SetMediaContext(W, GDarkMode);   // @media context may have changed
+  GSheet.SetMediaContext(W, GViewH, GDarkMode);   // @media context may have changed
   GEngine := TLayoutEngine.Create(GCanvas, GSheet);
   GRoot := GEngine.Build(GParser.Root, W, GViewH);
   GLayoutW := W; GLayoutViewH := GViewH;

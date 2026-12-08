@@ -5827,14 +5827,16 @@ begin
       box.W := Min(ew, availInner)
     else
       box.W := Min(ew + st.Padding.Horz + st.BorderWidths.Horz, availInner);
-    if autoL and autoR then
-      box.X := X + mL + Max(0, (availInner - box.W) / 2); // margin:0 auto centering
   end;
   // min-width / max-width clamp (px or % resolved against availInner)
   mnw := ResolveSize(st.MinWidth, availInner);
   mxw := ResolveSize(st.MaxWidth, availInner);
   if (mxw >= 0) and (box.W > mxw) then box.W := mxw;
   if (mnw >= 0) and (box.W < mnw) then box.W := mnw;
+  // margin:0 auto centring — after the clamp, so a column sized only by
+  // max-width (.app with max-width and margin 0 auto) is centred too
+  if autoL and autoR then
+    box.X := X + mL + Max(0, (availInner - box.W) / 2);
 
   edgeL := st.BorderWidths.Left + st.Padding.Left;
   edgeT := st.BorderWidths.Top + st.Padding.Top;
