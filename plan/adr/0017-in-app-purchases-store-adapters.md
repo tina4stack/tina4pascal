@@ -41,7 +41,8 @@ seen on the next launch.
   by `Tina4App` when no store adapter is present. It is a real adapter that
   ships, so app tests exercise buy, restore and refund without mocks.
 - **Android:** a Play adapter and an Amazon adapter, chosen at build time
-  (one APK per store). Their dependency handling gets its own ADR when built.
+  (one APK per store). Dependency handling and the pay-for-what-you-use gate
+  are ADR-0018.
 
 ## Consequences
 

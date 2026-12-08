@@ -30,8 +30,9 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
   owned (the store's owned list was synced, which is how a refund made while
   the app was closed arrives).
 - **Store choice:** at build time, not run time. `tina4.json` gets
-  `"store": { "products": ["unlock_all"] }`. The Android target picks Play or
-  Amazon with `--store google|amazon`. The default is google.
+  `"store": { "products": [{"id": "unlock_all", ...}] }`. The Android target
+  picks Play or Amazon with `"androidStore": "play"|"amazon"` in tina4.json (or
+  `TINA4_ANDROID_STORE`). The default is play.
 - **No server:** purchase checks use each store's on-device verification
   (StoreKit 2 signed transactions, Play's purchase state, Amazon's receipt). A
   receipt server is out of scope.
@@ -56,9 +57,10 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 
 - Google requires Billing Library 8 or later for new apps and updates from
   31 August 2026, so the plan uses 8.
-- Billing ships as an AAR with about 20 transitive dependencies (androidx
-  activity, Play services base and tasks, datatransport). The CLI builds Android
-  without Gradle, so it gets a small, pinned dependency step:
+- Billing 8.3.0 ships as an AAR with 44 transitive artifacts (androidx,
+  Play services base/basement/location/tasks, datatransport, firebase
+  encoders). The CLI builds Android without Gradle, so it gets a small, pinned
+  dependency step (ADR-0018):
   - a fixed list of Maven artifacts with SHA-256 checksums, downloaded once to
     `~/.tina4/maven` (the same way zxing and bundletool are fetched now);
   - each AAR's `classes.jar` goes to d8, and its `res/` goes to aapt2 with
@@ -66,7 +68,11 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
   - the manifest entries billing needs are merged in: the
     `com.android.vending.BILLING` permission, `ProxyBillingActivity`, and the
     `com.google.android.play.billingclient.version` meta-data.
-  - Only included when `tina4.json` lists products, so other apps stay small.
+  - Only included when `tina4.json` lists products and the store is Play: the
+    closure, the Java bridge and the native adapter unit are all behind one
+    gate, so other apps carry none of it (checked by test).
+  - Billing 8 needs minSdk 23; a selling build raises minSdk to 23 with a
+    warning. Apps that sell nothing keep their own minSdk.
 - Java side: `Tina4Billing.java` (BillingClient, queryProductDetails,
   launchBillingFlow, acknowledgePurchase within 3 days, queryPurchases at start).
   It is called over JNI like `Tina4Share`.
@@ -96,9 +102,13 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
       it on the Run scheme
 - [x] Sim host (`ios/sim`) links the same Swift file and adapter (builds and links;
       a StoreKit purchase run from Xcode is still to do, see Tests)
-- [ ] CLI: pinned Maven fetch with checksums for Billing 8 and its closure
-- [ ] CLI: AAR handling (classes.jar to d8, res to aapt2, manifest merge)
-- [ ] Android Play adapter: `Tina4Billing.java` + `Tina4PurchasesAndroid.pas`
+- [x] CLI: pinned Maven fetch with checksums for Billing 8 and its closure
+      (`tools/maven-lock.py`, `android/deps/billing.lock`, `maven-fetch`)
+- [x] CLI: AAR handling (classes.jar to d8, res to aapt2 with library R
+      classes, `tools/manifest-merge.py`), APK and AAB paths
+- [x] Android Play adapter: `android/billing/java/.../Tina4Billing.java` +
+      `Tina4PurchasesAndroid.pas`, spliced in only when the app sells
+- [ ] Windows CLI (`tina4pascal.ps1`) parity for the Play gate
 - [ ] Android Amazon adapter: `Tina4AmazonIAP.java`, `--store amazon` build flag
 - [ ] Docs: `plan/purchases.md` becomes the feature doc; TOOLING-DISTRIBUTION gets store setup
 - [ ] Example in `examples/` with one product
@@ -106,11 +116,13 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 ## Parity (platforms)
 | Feature | macOS / headless | iOS | Android Play | Android Amazon |
 |---------|------------------|-----|--------------|----------------|
-| load products + price | ✅ (id only, no price) | 🟡 built, not run | ❌ | ❌ |
-| buy | ✅ | 🟡 built, not run | ❌ | ❌ |
-| restore | ✅ | 🟡 built, not run | ❌ | ❌ |
-| owned at launch, offline | ✅ | 🟡 built, not run | ❌ | ❌ |
-| refund / revoke seen | ✅ | 🟡 built, not run | ❌ | ❌ |
+| load products + price | ✅ (id only, no price) | 🟡 built, not run | 🟡 built, not run | ❌ |
+| buy | ✅ | 🟡 built, not run | 🟡 built, not run | ❌ |
+| restore | ✅ | 🟡 built, not run | 🟡 built, not run | ❌ |
+| owned at launch, offline | ✅ | 🟡 built, not run | 🟡 built, not run | ❌ |
+| refund / revoke seen | ✅ | 🟡 built, not run | 🟡 owned-list sync, not run | ❌ |
+
+Built from macOS only; the Windows CLI does not apply the Play gate yet.
 
 ## Tests (written first, real — no mocks, positive + negative)
 - [x] Shared contract (`tests/test_purchases.pas`, 43 assertions): cache written
@@ -130,8 +142,18 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 - Mutation-proven 2026-12-08: each guarded line (success-only grant, revoke,
   owned-list clearing, unregistered id, ledger write, start re-sync, empty id,
   owned event, memory ledger) was broken and the suite went red.
-- [ ] CLI: the Maven fetch rejects a wrong checksum; a project with no products
-      builds an APK with no billing classes (checked with `aapt2 dump`)
+- [x] CLI (`tests/cli/test_android_billing.sh`, 2026-12-08): 22 fast checks
+      (verified fetch, wrong checksum rejected and not cached, tampered cache
+      re-fetched, missing artifact fails, lock format, 14 manifest-merge
+      rules) plus 8 build checks with `TINA4_TEST_APK=<project>`: the selling
+      APK has BillingClient and Tina4Billing and the BILLING permission; the
+      plain APK has no billing, gms or androidx classes, no billing manifest
+      entries and no billing natives. 30/0. Mutation-proven: checksum check,
+      cache re-verify, tools:node remove, permission dedupe, app-attribute
+      precedence, and the gate itself (forced on: 3 plain-APK checks red).
+- [x] Signed AAB with products builds and passes `bundletool validate`; its
+      manifest carries the billing permission, proxy activities and version
+      meta-data.
 - [ ] iOS simulator with the `.storekit` file: buy, cancel, Ask to Buy pending,
       refund (from Xcode's transaction manager), restore
 - [ ] Play: internal testing track with a licence tester: buy, cancel, slow
@@ -149,5 +171,6 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 ## Commits
 - 2a4b882  Purchases: shared contract, entitlement cache, local-file adapter
 - 7559f1f  Purchases: App Store adapter (StoreKit 2) for device and Simulator
+- (this)   Purchases: Google Play adapter, pinned Maven closure, opt-in per app
 
 ## Status: In progress

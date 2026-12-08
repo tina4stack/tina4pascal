@@ -23,6 +23,12 @@ uses
   debug loop; cheap enough to leave in. }
 procedure AndroidLog(const Msg: string);
 
+var
+  { The process JavaVM, set by JNI_OnLoad (tina4jni.pas). Optional adapters
+    spliced in only when an app needs them (Tina4PurchasesAndroid) read it
+    lazily, so the shell needs no knowledge of them. }
+  Tina4AndroidVM: PJavaVM = nil;
+
 type
   TAndroidCanvas = class(TTina4Canvas)
   private
