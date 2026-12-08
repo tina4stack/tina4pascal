@@ -7,7 +7,8 @@ interface
 type
   TTina4CapabilityStatus = (
     tcsSuccess, tcsStarted, tcsUnsupported, tcsInvalidArgument,
-    tcsPermissionDenied, tcsUnavailable, tcsCancelled, tcsFailed
+    tcsPermissionDenied, tcsUnavailable, tcsCancelled, tcsFailed,
+    tcsPending   // accepted but not final yet (e.g. a purchase awaiting approval)
   );
 
 function Tina4CapabilityStatusName(Status: TTina4CapabilityStatus): string;
@@ -25,6 +26,7 @@ begin
     tcsUnavailable:      Result := 'unavailable';
     tcsCancelled:        Result := 'cancelled';
     tcsFailed:           Result := 'failed';
+    tcsPending:          Result := 'pending';
   else
     Result := 'failed';
   end;
