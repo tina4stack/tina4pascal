@@ -171,6 +171,6 @@ Built from macOS only; the Windows CLI does not apply the Play gate yet.
 ## Commits
 - 2a4b882  Purchases: shared contract, entitlement cache, local-file adapter
 - 7559f1f  Purchases: App Store adapter (StoreKit 2) for device and Simulator
-- (this)   Purchases: Google Play adapter, pinned Maven closure, opt-in per app
+- 543124f  Purchases: Google Play adapter, pinned Maven closure, opt-in per app
 
 ## Status: In progress
