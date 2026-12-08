@@ -25,6 +25,10 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: app/Info.plist
+        # app/Tina4Store.swift (StoreKit 2 purchases) calls back into Pascal
+        # through the C declarations in this header
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: app/Tina4Store.h
         # Device family lives at TARGET level: xcodegen writes a target default
         # of "1,2" that would override a project-level value. "1" = iPhone; a
         # project's tina4.json "ios":{"devices":"universal"} makes it "1,2"
@@ -46,3 +50,4 @@ targets:
       - sdk: MobileCoreServices.framework
       - sdk: UserNotifications.framework   # local notifications (notify.show)
       - sdk: CoreLocation.framework
+      - sdk: StoreKit.framework          # in-app purchases (app/Tina4Store.swift)

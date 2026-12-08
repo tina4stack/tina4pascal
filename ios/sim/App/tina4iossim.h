@@ -9,6 +9,8 @@
 #define TINA4IOSSIM_H
 
 #include <CoreGraphics/CoreGraphics.h>
+// App Store purchase callbacks (shared with the device app)
+#include "../../app/Tina4Store.h"
 
 // Runtime init: call ONCE at launch before anything else touches the engine.
 // PASCALMAIN runs the FPC runtime + every unit's initialization.

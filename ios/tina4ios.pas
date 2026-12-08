@@ -19,6 +19,7 @@ uses
   Tina4RenderBackend, Tina4ShellIOS, Tina4Interact, Tina4HTMLDom, Tina4Canvas2D, Tina4Http, Tina4HttpIOS,
   Tina4ShareItems, Tina4ShareItemsIOS, Tina4Capabilities, Tina4Services,
   Tina4Location, Tina4LocationIOS,
+  Tina4Purchases, Tina4PurchasesIOS,   // App Store purchases (app/Tina4Store.swift)
   ThreePascal, RamModel
   { A project's own units (declared as "appUnits" in tina4.json) are spliced in
     here by the iOS build. Each registers its named actions in its own

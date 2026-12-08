@@ -9,6 +9,8 @@ targets:
     platform: iOS
     sources:
       - App
+      # StoreKit 2 purchases, shared with the device app (ios/app)
+      - path: ../app/Tina4Store.swift
     # The Pascal engine, built by ios/build-sim.sh into App/libtina4iossim.a
     # (arm64 iOS-Simulator). The app links it and calls the tina4sim_* C entry
     # points via App/tina4iossim.h.
@@ -22,6 +24,7 @@ targets:
       - sdk: ImageIO.framework
       - sdk: MobileCoreServices.framework
       - sdk: CoreLocation.framework
+      - sdk: StoreKit.framework
     info:
       path: App/Info.plist
       properties:
