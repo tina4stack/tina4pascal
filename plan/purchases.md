@@ -120,6 +120,13 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 - [x] Local-file adapter: buy, reload, still owned; restore after the cache is
       cleared; a refund in the ledger is seen on the next start; memory-only
       ledger survives the re-sync
+- [x] Reftests on `feat/purchases` 2026-12-08 (macOS, FPC 3.2.2, Pillow 13 in
+      `~/.tina4/pyenv`): `run-raster-tests.sh` 11/0; `run-compliance.sh` 225/0
+      on a warm run and on a clean run (no `src/*.ppu`, empty
+      `/tmp/tina4-compliance`), matching `main` (225/0). The first run that
+      session reported 5 fails (lineheight-rem, opacity, ovf-hidden, ovf-x,
+      text-lowercase), which did not reproduce in three later runs; cause not
+      identified (logged under Bugs).
 - Mutation-proven 2026-12-08: each guarded line (success-only grant, revoke,
   owned-list clearing, unregistered id, ledger write, start re-sync, empty id,
   owned event, memory ledger) was broken and the suite went red.
@@ -135,7 +142,9 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
   because they need the real store sandboxes.
 
 ## Bugs
-- [ ] (none yet)
+- [ ] One-off compliance failure (5 pages, 2.4–11% delta) on the first
+      `run-compliance.sh` of 2026-12-08; three later runs, including a clean
+      one, passed 225/0. Not reproduced yet; watch for it on the next runs.
 
 ## Commits
 - 2a4b882  Purchases: shared contract, entitlement cache, local-file adapter
