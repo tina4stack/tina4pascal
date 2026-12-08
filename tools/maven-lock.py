@@ -3,7 +3,7 @@
 
 Maintainer tool, run rarely (when bumping a library), never during a build:
 
-    python3 tools/maven-lock.py com.android.billingclient:billing:8.3.0 > android/deps/billing.lock
+    python3 tools/maven-lock.py com.android.billingclient:billing:8.3.0 > android/stores/play/deps.lock
 
 Walks the POMs from Google's Maven repo and Maven Central, resolves conflicts the
 way Gradle does (highest version wins), skips test/provided/optional deps, and

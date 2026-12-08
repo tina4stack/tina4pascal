@@ -23,7 +23,8 @@ import java.util.Map;
  *
  * Only compiled into an APK/AAB whose tina4.json sells products and targets
  * Play — the build adds this file and the pinned Billing closure together
- * (ADR-0018). Native code reaches it through Tina4PurchasesAndroid (JNI static
+ * (ADR-0018). The Amazon bridge (android/stores/amazon) has the same class
+ * name and methods, so the native adapter is shared. Native code reaches it through Tina4PurchasesAndroid (JNI static
  * calls); results go back through the three native methods below, always on
  * the main thread (Billing delivers its listeners there).
  *

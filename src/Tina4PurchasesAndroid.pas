@@ -1,16 +1,18 @@
 unit Tina4PurchasesAndroid;
 
-{ Google Play purchases on Android. The store work is Play Billing in
-  android/billing/java/com/tina4/pascal/Tina4Billing.java, which the build
-  only adds when tina4.json sells products (ADR-0018). Native calls it through
-  JNI static methods; it reports back through the Tina4Billing native methods
-  exported below.
+{ Store purchases on Android: Google Play, or the Amazon Appstore on Fire
+  tablets. Each store has its own com.tina4.pascal.Tina4Billing class in
+  android/stores/<store>/java (same name, same static methods start/buy/
+  restore, same native callbacks), and a build compiles exactly one of them,
+  so this adapter is shared. Native calls it through JNI static methods; it
+  reports back through the Tina4Billing natives below (exported by the
+  library file through app_exports.inc).
 
   Pay-for-what-you-use: the android build splices this unit into libtina4.so
-  (via app_units.inc) ONLY when tina4.json sells products and the target store
-  is Play, together with the Java bridge and the Billing closure. An app that
-  sells nothing carries none of it. Installs itself in initialization; the
-  JavaVM comes from Tina4ShellAndroid (set by JNI_OnLoad).
+  (via app_units.inc) ONLY when tina4.json sells products, together with the
+  chosen store's bridge and pinned SDK (ADR-0018). An app that sells nothing
+  carries none of it. Installs itself in initialization; the JavaVM comes from
+  Tina4ShellAndroid (set by JNI_OnLoad).
 
   Wire numbers match the Pascal enums' ordinals (see Tina4PurchasesIOS). }
 

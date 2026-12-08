@@ -1,9 +1,9 @@
 #!/bin/sh
-# Play Billing build plumbing (ADR-0018): pinned Maven fetch, manifest merge,
-# and pay-for-what-you-use gating.
+# Store SDK build plumbing (ADR-0018): pinned Maven fetch, manifest merge, and
+# pay-for-what-you-use gating for Google Play and the Amazon Appstore.
 #   sh tests/cli/test_android_billing.sh            # fast checks (no Android SDK needed)
-#   TINA4_TEST_APK=<project dir> sh tests/cli/...   # + build that project's APK with and
-#                                                   #   without products and inspect both
+#   TINA4_TEST_APK=<project dir> sh tests/cli/...   # + build that project's APKs (Play,
+#                                                   #   Amazon, no products) and inspect them
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; CLI="$ROOT/tools/tina4pascal"
 T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT
 pass=0; fail=0
@@ -40,7 +40,17 @@ printf 'org.demo:missing:9:jar:%s\n' "$good" > "$T/missing.lock"
 sh "$CLI" maven-fetch "$T/missing.lock" >/dev/null 2>&1; rc=$?
 check "missing artifact fails"       '[ $rc -ne 0 ]'
 
-check "billing lock is pinned"       '[ "$(grep -vc "^#" "$ROOT/android/deps/billing.lock")" -gt 0 ] && ! grep -v "^#" "$ROOT/android/deps/billing.lock" | grep -qvE "^[^:]+:[^:]+:[^:]+:(aar|jar):[0-9a-f]{64}$"'
+for st in play amazon; do
+  L="$ROOT/android/stores/$st/deps.lock"
+  check "$st lock is pinned"         '[ "$(grep -vc "^#" "$L")" -gt 0 ] && ! grep -v "^#" "$L" | grep -qvE "^[^:]+:[^:]+:[^:]+:(aar|jar):[0-9a-f]{64}$"'
+  check "$st has its Tina4Billing"   '[ -f "$ROOT/android/stores/$st/java/com/tina4/pascal/Tina4Billing.java" ]'
+done
+check "amazon manifest fragment"     'grep -q "com.amazon.device.iap.ResponseReceiver" "$ROOT/android/stores/amazon/AndroidManifest.xml"'
+
+# an unknown store name stops the build before any compiling
+mkdir -p "$T/proj"; printf '{"name":"x","main":"app.pas"}' > "$T/proj/tina4.json"; : > "$T/proj/app.pas"
+out="$(cd "$T/proj" && TINA4_ANDROID_STORE=bogus sh "$CLI" build android 2>&1)"; rc=$?
+check "unknown store rejected"       '[ $rc -ne 0 ] && printf "%s" "$out" | grep -q "unknown android store"'
 
 # ---- 2. manifest-merge ----------------------------------------------------
 cat > "$T/app.xml" <<'EOF'
@@ -100,10 +110,15 @@ check "host activity kept"               '[ "$(cnt MainActivity)" = 1 ]'
 if [ -n "${TINA4_TEST_APK:-}" ]; then
   unset TINA4_MAVEN TINA4_MAVEN_REPOS     # real Google Maven + the shared cache
   BT="$(dirname "$(command -v aapt2 2>/dev/null || find /opt/homebrew/share "$HOME/Library/Android" -name aapt2 -type f 2>/dev/null | head -1)")"
-  build() { # build <dir> → path of its apk
-    ( cd "$1" && ABIS=arm64-v8a sh "$CLI" build android >/dev/null 2>&1 ) || return 1
-    ls "$1"/build/android/*.apk | grep -v -- -wear | head -1
+  build() { # build <dir> [target] → path of its apk
+    ( cd "$1" && ABIS=arm64-v8a sh "$CLI" build "${2:-android}" >/dev/null 2>&1 ) || return 1
+    case "${2:-android}" in
+      amazon) ls "$1"/build/android/*-amazon.apk | head -1 ;;
+      *)      ls "$1"/build/android/*.apk | grep -v -- '-wear\|-amazon' | head -1 ;;
+    esac
   }
+  sdk() { "$BT/aapt2" dump badging "$1" | sed -n "s/^minSdkVersion:'\([0-9]*\)'/\1/p"; }
+  man() { "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$1"; }
   classes() { unzip -p "$1" 'classes*.dex' > "$T/c.dex"; "$BT/dexdump" "$T/c.dex" | grep "Class descriptor"; }
   sells="$T/sells"; none="$T/none"
   for d in "$sells" "$none"; do mkdir -p "$d"; ( cd "$TINA4_TEST_APK" && tar cf - --exclude build . ) | ( cd "$d" && tar xf - ); done
@@ -114,7 +129,8 @@ json.dump(s, open(sys.argv[1], 'w'))
 n = json.load(open(sys.argv[2])); n.pop('store', None)
 json.dump(n, open(sys.argv[2], 'w'))
 EOF
-  a1="$(build "$sells")"; a2="$(build "$none")"
+  mkdir -p "$sells/android"; printf -- '-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----\n' > "$sells/android/AppstoreAuthenticationKey.pem"
+  a1="$(build "$sells")"; a2="$(build "$none")"; a3="$(build "$sells" amazon)"
   check "selling APK builds"                 '[ -f "$a1" ]'
   check "plain APK builds"                   '[ -f "$a2" ]'
   check "selling APK has Billing + bridge"   'classes "$a1" | grep -q "Lcom/android/billingclient/api/BillingClient;" && classes "$a1" | grep -q "Lcom/tina4/pascal/Tina4Billing;"'
@@ -123,6 +139,16 @@ EOF
   check "selling manifest has billing"       '"$BT/aapt2" dump xmltree --file AndroidManifest.xml "$a1" | grep -q "com.android.vending.BILLING"'
   check "plain .so has no billing natives"   '! grep -q Tina4Billing "$none/build/android/host/jni/app_exports.inc"'
   check "selling .so exports billing natives" 'grep -q Tina4Billing_nativeOwned "$sells/build/android/host/jni/app_exports.inc"'
+  check "Play APK has no Amazon classes"     '! classes "$a1" | grep -q "Lcom/amazon/"'
+  check "Play APK has no Amazon key"         '! unzip -l "$a1" | grep -q AppstoreAuthenticationKey'
+  check "Amazon APK builds beside Play's"    '[ -f "$a3" ] && [ -f "$a1" ] && [ "$a3" != "$a1" ]'
+  check "Amazon APK has IAP + bridge"        'classes "$a3" | grep -q "Lcom/amazon/device/iap/PurchasingService;" && classes "$a3" | grep -q "Lcom/tina4/pascal/Tina4Billing;"'
+  check "Amazon APK has no Play/gms/androidx" '! classes "$a3" | grep -qE "billingclient|google/android/gms|androidx"'
+  check "Amazon receiver + queries merged"   'man "$a3" | grep -q "com.amazon.device.iap.ResponseReceiver" && man "$a3" | grep -q "com.amazon.inapp.purchasing.Permission.NOTIFY" && man "$a3" | grep -q "com.amazon.venezia"'
+  check "Amazon APK has no Play permission"  '! man "$a3" | grep -q "com.android.vending.BILLING"'
+  check "Amazon key shipped as an asset"     'unzip -l "$a3" | grep -q "assets/AppstoreAuthenticationKey.pem"'
+  check "Amazon keeps the app minSdk"        '[ "$(sdk "$a3")" = "$(sdk "$a2")" ]'
+  check "Play raises minSdk to 23"           '[ "$(sdk "$a1")" -ge 23 ]'
 fi
 
 echo "android billing: $pass passed, $fail failed"

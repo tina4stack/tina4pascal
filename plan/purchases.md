@@ -81,15 +81,24 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 
 - Amazon closed its Appstore on ordinary Android phones on 20 August 2025. It
   still runs on Fire tablets and Fire TV, so this target is Fire tablets only.
-- Uses the Amazon Appstore SDK (IAP v3), `PurchasingService`. It is one AAR
-  with no Google dependencies.
-- `build android --store amazon` makes a separate APK for the Amazon developer
-  console. The Play build never contains Amazon code, and the Amazon build never
-  contains Play code.
+- Uses the Amazon Appstore SDK 3.0.9 (IAP v3), `PurchasingService`. It is one
+  plain jar on Maven Central with no dependencies and no manifest, so the
+  receiver (`com.amazon.device.iap.ResponseReceiver`, exported, NOTIFY
+  permission) and `<queries>` for `com.amazon.venezia` and
+  `com.amazon.sdktestclient` come from `android/stores/amazon/AndroidManifest.xml`.
+- `build amazon` / `deploy amazon` / `release amazon` make `<name>-amazon.apk`
+  for the Amazon developer console. The Play build never contains Amazon code,
+  and the Amazon build never contains Play code (checked by test). minSdk is
+  left as the app sets it.
+- The app's public key, `AppstoreAuthenticationKey.pem` from the developer
+  console, ships as an asset (tina4.json `"amazonKey"`, default
+  `android/AppstoreAuthenticationKey.pem`); the build warns when it is missing.
+- Mapping: a deferred receipt is pending; a cancelled receipt (refund) drops
+  out of the owned list; `FAILED` from a purchase is reported as cancelled,
+  because that is also what closing the dialog returns and the Appstore shows
+  its own error. Every granted receipt gets `notifyFulfillment(FULFILLED)`.
 - Testing uses Amazon's App Tester app on a Fire tablet (or the emulator) with
-  a JSON product file.
-- **Recommendation:** do this after Apple and Play are live. The adapter is
-  small, but it needs a Fire device or emulator and its own store listing.
+  an `amazon.sdktester.json` product file.
 
 ## Scope
 - [x] `Tina4Purchases.pas` shared contract, entitlement cache, status mapping
@@ -103,26 +112,28 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 - [x] Sim host (`ios/sim`) links the same Swift file and adapter (builds and links;
       a StoreKit purchase run from Xcode is still to do, see Tests)
 - [x] CLI: pinned Maven fetch with checksums for Billing 8 and its closure
-      (`tools/maven-lock.py`, `android/deps/billing.lock`, `maven-fetch`)
+      (`tools/maven-lock.py`, `android/stores/play/deps.lock`, `maven-fetch`)
 - [x] CLI: AAR handling (classes.jar to d8, res to aapt2 with library R
       classes, `tools/manifest-merge.py`), APK and AAB paths
-- [x] Android Play adapter: `android/billing/java/.../Tina4Billing.java` +
+- [x] Android Play adapter: `android/stores/play/java/.../Tina4Billing.java` +
       `Tina4PurchasesAndroid.pas`, spliced in only when the app sells
-- [ ] Windows CLI (`tina4pascal.ps1`) parity for the Play gate
-- [ ] Android Amazon adapter: `Tina4AmazonIAP.java`, `--store amazon` build flag
+- [x] Android Amazon adapter: `android/stores/amazon/java/.../Tina4Billing.java`
+      (same class and natives, so the native adapter is shared),
+      `build|deploy|release amazon`, manifest fragment, key file as an asset
+- [ ] Windows CLI (`tina4pascal.ps1`) parity for the store gate
 - [ ] Docs: `plan/purchases.md` becomes the feature doc; TOOLING-DISTRIBUTION gets store setup
 - [ ] Example in `examples/` with one product
 
 ## Parity (platforms)
 | Feature | macOS / headless | iOS | Android Play | Android Amazon |
 |---------|------------------|-----|--------------|----------------|
-| load products + price | ✅ (id only, no price) | 🟡 built, not run | 🟡 built, not run | ❌ |
-| buy | ✅ | 🟡 built, not run | 🟡 built, not run | ❌ |
-| restore | ✅ | 🟡 built, not run | 🟡 built, not run | ❌ |
-| owned at launch, offline | ✅ | 🟡 built, not run | 🟡 built, not run | ❌ |
-| refund / revoke seen | ✅ | 🟡 built, not run | 🟡 owned-list sync, not run | ❌ |
+| load products + price | ✅ (id only, no price) | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
+| buy | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
+| restore | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
+| owned at launch, offline | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
+| refund / revoke seen | ✅ | 🟡 built, not run | 🟡 owned-list sync, not run | 🟡 cancelled receipts dropped, not run |
 
-Built from macOS only; the Windows CLI does not apply the Play gate yet.
+Built from macOS only; the Windows CLI does not apply the store gate yet.
 
 ## Tests (written first, real — no mocks, positive + negative)
 - [x] Shared contract (`tests/test_purchases.pas`, 43 assertions): cache written
@@ -151,6 +162,14 @@ Built from macOS only; the Windows CLI does not apply the Play gate yet.
       entries and no billing natives. 30/0. Mutation-proven: checksum check,
       cache re-verify, tools:node remove, permission dedupe, app-attribute
       precedence, and the gate itself (forced on: 3 plain-APK checks red).
+- [x] Amazon (same script, 2026-12-08): 27 fast checks (both locks pinned, both
+      bridges present, Amazon manifest fragment, unknown store rejected before
+      compiling) and 45/0 with `TINA4_TEST_APK`: the Amazon APK builds beside
+      the Play one with PurchasingService and Tina4Billing, no Play/gms/androidx
+      classes, no BILLING permission, receiver + NOTIFY permission + queries
+      merged, the key as an asset, and the app's own minSdk; the Play APK has
+      no Amazon classes or key. Mutation-proven: dropping the manifest
+      fragment merge and the key copy turned their checks red.
 - [x] Signed AAB with products builds and passes `bundletool validate`; its
       manifest carries the billing permission, proxy activities and version
       meta-data.
@@ -172,5 +191,6 @@ Built from macOS only; the Windows CLI does not apply the Play gate yet.
 - 2a4b882  Purchases: shared contract, entitlement cache, local-file adapter
 - 7559f1f  Purchases: App Store adapter (StoreKit 2) for device and Simulator
 - 543124f  Purchases: Google Play adapter, pinned Maven closure, opt-in per app
+- (this)   Purchases: Amazon Appstore adapter, one store per Android build
 
 ## Status: In progress

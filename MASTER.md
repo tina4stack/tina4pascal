@@ -62,7 +62,7 @@ gets an **ADR**. Conventions and templates: [`plan/README.md`](plan/README.md).
 - [ADR-0015](plan/adr/0015-ios-safe-area-css-values.md) — native safe-area insets flow through CSS environment values
 - [ADR-0016](plan/adr/0016-iframe-hosts-the-os-web-view.md) — `<iframe>` hosts the OS's own web view for external content; the engine still has none
 - [ADR-0017](plan/adr/0017-in-app-purchases-store-adapters.md) — in-app purchases: one portable contract, a store adapter per platform, a local ledger on desktop
-- [ADR-0018](plan/adr/0018-pinned-maven-closures-for-store-sdks.md) — store SDKs from a sha256-pinned Maven lock, AARs and manifest merge without Gradle, linked only into apps that sell
+- [ADR-0018](plan/adr/0018-pinned-maven-closures-for-store-sdks.md) — store SDKs (Play, Amazon) from sha256-pinned Maven locks, AARs and manifest merge without Gradle, one store per build, linked only into apps that sell
 
 ### Drift tracker — `plan/drift/`
 - [framework-gaps](plan/drift/framework-gaps.md) — standing table of claim-vs-code gaps; read before promising a capability ([how to maintain](plan/drift/README.md))
