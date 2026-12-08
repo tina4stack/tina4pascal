@@ -1260,8 +1260,10 @@ proj_ios_stage() {
   [ -n "$iteam" ] && sed -i.bak "s#DEVELOPMENT_TEAM: .*#DEVELOPMENT_TEAM: \"$iteam\"#" "$ihost/project.yml" && rm -f "$ihost/project.yml.bak"
   sed -i.bak "s#TARGETED_DEVICE_FAMILY: .*#TARGETED_DEVICE_FAMILY: \"$ifamily\"#" "$ihost/project.yml" && rm -f "$ihost/project.yml.bak"
   # in-app purchases: a StoreKit test file on the Run scheme, so a Simulator (or
-  # a device run from Xcode) can buy without App Store Connect. Archives ignore it.
-  if write_storekit "$ihost/app/Products.storekit"; then
+  # a device run from Xcode) can buy without App Store Connect. It sits beside
+  # project.yml, NOT in app/ (a target source), so it is never copied into the
+  # shipped bundle; only the Run scheme points at it.
+  if write_storekit "$ihost/Products.storekit"; then
     cat >> "$ihost/project.yml" <<'SKEOF'
 schemes:
   Tina4Pascal:
@@ -1270,7 +1272,7 @@ schemes:
         Tina4Pascal: all
     run:
       config: Debug
-      storeKitConfiguration: app/Products.storekit
+      storeKitConfiguration: Products.storekit
     archive:
       config: Release
 SKEOF
