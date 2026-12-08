@@ -1009,6 +1009,51 @@ ios_team() {
   printf '%s' "$_t"
 }
 
+# ---- in-app purchases: StoreKit test configuration -------------------------
+# store_products_count / store_product <i> <key> read tina4.json
+# "store":{"products":[{"id","type","title","price"}]} with plutil (no jq needed).
+store_products_count() {
+  n="$(plutil -extract store.products raw -o - "$PWD/tina4.json" 2>/dev/null)" || n=0
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  printf '%s' "$n"
+}
+store_product() { plutil -extract "store.products.$1.$2" raw -o - "$PWD/tina4.json" 2>/dev/null || printf '%s' "${3:-}"; }
+
+# write_storekit <out.storekit> — an Xcode StoreKit configuration for local
+# purchase testing (Simulator, or a device run from Xcode). Prices are the
+# tina4.json reference prices; the App Store's real prices come from App Store
+# Connect. Returns 1 when the project sells nothing.
+write_storekit() {
+  _out="$1"; _n="$(store_products_count)"
+  [ "$_n" -gt 0 ] 2>/dev/null || return 1
+  mkdir -p "$(dirname "$_out")"
+  {
+    printf '{\n  "identifier" : "%s",\n  "nonRenewingSubscriptions" : [ ],\n  "products" : [\n' "$(uuidgen)"
+    _i=0
+    while [ "$_i" -lt "$_n" ]; do
+      _id="$(store_product $_i id)"; [ -n "$_id" ] || die "tina4.json store.products[$_i] has no id"
+      _title="$(store_product $_i title "$_id")"; _price="$(store_product $_i price 0.99)"
+      case "$(store_product $_i type non-consumable)" in
+        consumable) _type=Consumable ;;
+        *)          _type=NonConsumable ;;
+      esac
+      [ "$_i" -gt 0 ] && printf ',\n'
+      printf '    {\n      "displayPrice" : "%s",\n      "familyShareable" : false,\n      "internalID" : "%s",\n' "$_price" "$((6000000 + _i))"
+      printf '      "localizations" : [ { "description" : "%s", "displayName" : "%s", "locale" : "en_US" } ],\n' "$_title" "$_title"
+      printf '      "productID" : "%s",\n      "referenceName" : "%s",\n      "type" : "%s"\n    }' "$_id" "$_title" "$_type"
+      _i=$((_i + 1))
+    done
+    printf '\n  ],\n  "settings" : { },\n  "subscriptionGroups" : [ ],\n  "version" : { "major" : 4, "minor" : 0 }\n}\n'
+  } > "$_out"
+}
+
+# tina4pascal storekit [out] — write the project's StoreKit test file
+proj_storekit() {
+  _o="${1:-$PWD/build/ios/Products.storekit}"
+  write_storekit "$_o" || die "no products: add \"store\":{\"products\":[{\"id\":\"…\"}]} to tina4.json"
+  ok "StoreKit configuration → $_o"
+}
+
 proj_ios_stage() {
   command -v xcodebuild >/dev/null 2>&1 || die "Xcode required — tina4pascal setup ios"
   command -v xcodegen  >/dev/null 2>&1 || die "xcodegen required — tina4pascal setup ios"
@@ -1069,6 +1114,22 @@ proj_ios_stage() {
       "$ROOT/ios/project.yml" > "$ihost/project.yml"
   [ -n "$iteam" ] && sed -i.bak "s#DEVELOPMENT_TEAM: .*#DEVELOPMENT_TEAM: \"$iteam\"#" "$ihost/project.yml" && rm -f "$ihost/project.yml.bak"
   sed -i.bak "s#TARGETED_DEVICE_FAMILY: .*#TARGETED_DEVICE_FAMILY: \"$ifamily\"#" "$ihost/project.yml" && rm -f "$ihost/project.yml.bak"
+  # in-app purchases: a StoreKit test file on the Run scheme, so a Simulator (or
+  # a device run from Xcode) can buy without App Store Connect. Archives ignore it.
+  if write_storekit "$ihost/app/Products.storekit"; then
+    cat >> "$ihost/project.yml" <<'SKEOF'
+schemes:
+  Tina4Pascal:
+    build:
+      targets:
+        Tina4Pascal: all
+    run:
+      config: Debug
+      storeKitConfiguration: app/Products.storekit
+    archive:
+      config: Release
+SKEOF
+  fi
   # add a folder-reference source for app/assets (preserves the assets/ subdir in
   # the bundle) and exclude it from the recursive app source. python keeps the
   # YAML edit robust.
@@ -1088,7 +1149,7 @@ PYEOF
   fi
   # App display name + bundle name = the project's title (else name): the
   # home-screen label is the app, not the runtime. plutil, not PlistBuddy, so a
-  # title with spaces/quotes ("Knight's Move") is written verbatim.
+  # title with spaces/quotes ("Bob's App") is written verbatim.
   ititle="$(jget title "$iname")"
   if [ -f "$ihost/app/Info.plist" ]; then
     plutil -replace CFBundleDisplayName -string "$ititle" "$ihost/app/Info.plist" 2>/dev/null || true
@@ -2419,6 +2480,7 @@ ${B}store builds${Z}  (inside a project dir)
                              (on Windows, tina4pascal.ps1 signs via signtool + the SDK)
   publish android            upload the AAB to Play    (TINA4_PLAY_JSON [,TINA4_PLAY_TRACK])
   publish ios                upload the IPA to TestFlight/App Store
+  storekit [out]             StoreKit test file from tina4.json "store" products
                              (TINA4_ASC_KEY_ID / TINA4_ASC_ISSUER + ~/.appstoreconnect key)
 
 ${B}debug loop${Z}
@@ -2465,6 +2527,7 @@ case "$cmd" in
   compliance) cmd_compliance "$@" ;;
   apk)        cmd_apk "$@" ;;
   keygen)     cmd_keygen "$@" ;;
+  storekit)   if is_project; then proj_storekit "$@"; else die "storekit: run inside a project dir"; fi ;;
   release)    if is_project; then proj_release "$@"; else cmd_release "$@"; fi ;;
   publish)    if is_project; then proj_publish "$@"; else die "publish: run inside a project dir (publish <android|ios>)"; fi ;;
   deploy)     if is_project; then proj_deploy "$@"; else case "${1:-}" in android|ios|macos|win64|windows|linux) cmd_run_target "$@" ;; *) cmd_deploy "$@" ;; esac; fi ;;

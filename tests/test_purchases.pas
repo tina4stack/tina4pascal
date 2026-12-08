@@ -77,7 +77,9 @@ begin
   { the store's full owned list is authoritative: listed → owned, others cleared }
   Tina4PurchasesRegister(['unlock_all', 'tip_jar']);
   Tina4PurchaseDeliver(tpePurchase, tcsSuccess, 'tip_jar', '');
+  Calls := 0;
   Tina4PurchaseDeliverOwned(['unlock_all']);
+  Check((Calls = 1) and (SeenEvent = tpeOwned), 'an owned-list sync reaches the callback');
   Check(Tina4Owns('unlock_all'), 'owned list grants a listed product');
   Check(not Tina4Owns('tip_jar'), 'owned list clears a product the store no longer lists');
 

@@ -24,7 +24,8 @@ type
     tpeProducts,   // product details loaded (title/price)
     tpePurchase,   // a buy finished (success, cancelled, pending, failed)
     tpeRestore,    // restore finished
-    tpeRevoke      // the store took a purchase back (refund, revoke)
+    tpeRevoke,     // the store took a purchase back (refund, revoke)
+    tpeOwned       // the store's owned list was synced (start, restore); check Tina4Owns
   );
 
   TTina4PurchaseProc = procedure(Event: TTina4PurchaseEvent;
@@ -222,6 +223,8 @@ begin
       if OwnedIds[J] = GProducts[I].Id then begin Found := True; Break; end;
     SetOwned(GProducts[I].Id, Found);
   end;
+  // a refund seen at start arrives this way, so the app must hear about it
+  Notify(tpeOwned, tcsSuccess, '', '');
 end;
 
 end.

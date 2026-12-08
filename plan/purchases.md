@@ -3,8 +3,8 @@
 **Outcome:** a tina4pascal app can sell a one-off "unlock" (a non-consumable
 product), restore it, and know at launch whether the user owns it, on the
 App Store (iOS and iPadOS), Google Play and the Amazon Appstore (Fire tablets).
-The first user is Knight's Tour: a free download that unlocks everything for
-one price.
+The typical use is a free download with one "unlock everything" purchase.
+Design decision: [ADR-0017](adr/0017-in-app-purchases-store-adapters.md).
 
 ## Design
 
@@ -26,7 +26,9 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
   store again and updates the cache. A refund or revoke shows up as not owned.
 - **Callback statuses:** reuse `TTina4CapabilityStatus` (success, cancelled,
   pending, unavailable, failed) plus the product id. "Pending" covers Ask to Buy
-  and slow card payments.
+  and slow card payments. Events: products, purchase, restore, revoke, and
+  owned (the store's owned list was synced, which is how a refund made while
+  the app was closed arrives).
 - **Store choice:** at build time, not run time. `tina4.json` gets
   `"store": { "products": ["unlock_all"] }`. The Android target picks Play or
   Amazon with `--store google|amazon`. The default is google.
@@ -84,12 +86,16 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
   small, but it needs a Fire device or emulator and its own store listing.
 
 ## Scope
-- [ ] `Tina4Purchases.pas` shared contract, entitlement cache, status mapping
-- [ ] Local-file adapter (desktop and headless), with `--script` commands
-      `purchase`, `restore`, `revoke` for app tests
-- [ ] iOS adapter: `Tina4Store.swift` (StoreKit 2) + `Tina4PurchasesIOS.pas`
-- [ ] iOS: StoreKit capability in `project.yml`, `.storekit` file generated from `tina4.json`
-- [ ] Sim host (`ios/sim`) gets the same adapter so the simulator build can buy
+- [x] `Tina4Purchases.pas` shared contract, entitlement cache, status mapping
+- [x] Local-file adapter (desktop: ledger file; headless: in-memory ledger),
+      installed by `Tina4App` when no store adapter is present. App tests drive
+      it through their own actions; no `--script` commands were needed.
+- [x] iOS adapter: `ios/app/Tina4Store.swift` (StoreKit 2) + `Tina4PurchasesIOS.pas`
+- [x] iOS: StoreKit.framework in `project.yml`; `tina4pascal storekit` writes a
+      StoreKit test file from `tina4.json` and `release`/`build ios` staging puts
+      it on the Run scheme
+- [x] Sim host (`ios/sim`) links the same Swift file and adapter (builds and links;
+      a StoreKit purchase run from Xcode is still to do, see Tests)
 - [ ] CLI: pinned Maven fetch with checksums for Billing 8 and its closure
 - [ ] CLI: AAR handling (classes.jar to d8, res to aapt2, manifest merge)
 - [ ] Android Play adapter: `Tina4Billing.java` + `Tina4PurchasesAndroid.pas`
@@ -100,18 +106,23 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 ## Parity (platforms)
 | Feature | macOS / headless | iOS | Android Play | Android Amazon |
 |---------|------------------|-----|--------------|----------------|
-| load products + price | ❌ | ❌ | ❌ | ❌ |
-| buy | ❌ | ❌ | ❌ | ❌ |
-| restore | ❌ | ❌ | ❌ | ❌ |
-| owned at launch, offline | ❌ | ❌ | ❌ | ❌ |
-| refund / revoke seen | ❌ | ❌ | ❌ | ❌ |
+| load products + price | ✅ (id only, no price) | 🟡 built, not run | ❌ | ❌ |
+| buy | ✅ | 🟡 built, not run | ❌ | ❌ |
+| restore | ✅ | 🟡 built, not run | ❌ | ❌ |
+| owned at launch, offline | ✅ | 🟡 built, not run | ❌ | ❌ |
+| refund / revoke seen | ✅ | 🟡 built, not run | ❌ | ❌ |
 
 ## Tests (written first, real — no mocks, positive + negative)
-- [ ] Shared contract (Pascal suite): cache written and read back; cancel
-      leaves "not owned"; revoke clears the cache; an unknown product id is
-      refused; a callback with no handler set does not crash
-- [ ] Local-file adapter: buy, restart, still owned; restore after the cache
-      file is deleted; revoke
+- [x] Shared contract (`tests/test_purchases.pas`, 43 assertions): cache written
+      and read back; cancel and pending leave "not owned"; revoke clears the
+      cache; an unregistered id is ignored; the owned-list sync is authoritative
+      and reaches the callback; a delivery with no handler set does not crash
+- [x] Local-file adapter: buy, reload, still owned; restore after the cache is
+      cleared; a refund in the ledger is seen on the next start; memory-only
+      ledger survives the re-sync
+- Mutation-proven 2026-12-08: each guarded line (success-only grant, revoke,
+  owned-list clearing, unregistered id, ledger write, start re-sync, empty id,
+  owned event, memory ledger) was broken and the suite went red.
 - [ ] CLI: the Maven fetch rejects a wrong checksum; a project with no products
       builds an APK with no billing classes (checked with `aapt2 dump`)
 - [ ] iOS simulator with the `.storekit` file: buy, cancel, Ask to Buy pending,
@@ -127,6 +138,7 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 - [ ] (none yet)
 
 ## Commits
-- (none yet)
+- 2a4b882  Purchases: shared contract, entitlement cache, local-file adapter
+- 7559f1f  Purchases: App Store adapter (StoreKit 2) for device and Simulator
 
-## Status: Planning
+## Status: In progress
