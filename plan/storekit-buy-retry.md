@@ -47,6 +47,6 @@ what the bridge sends to Pascal; StoreKit itself is Apple's local test store.
       TestFlight on Knight's Tour, build 3, 2026-12-09).
 
 ## Commits
-- (hash  description)
+- eb78c39  Buy retries loading the product when the launch-time load failed
 
-## Status: In progress
+## Status: Complete (Play runtime on a device not yet run)
