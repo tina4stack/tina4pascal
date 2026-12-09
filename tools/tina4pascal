@@ -662,8 +662,12 @@ build_project() {
   else
     opts="-O2 -Xs"; bsub="$target"
   fi
+  # release macos builds into its own folder with extra flags (StoreKit): FPC
+  # does not rebuild a unit when only -d defines change, so the store build's
+  # objects must never share a folder with the dev build's
+  bsub="${TINA4_BUILD_SUB:-$bsub}"
   out="$PWD/build/$bsub"; mkdir -p "$out"
-  extra=""
+  extra="${TINA4_FPC_EXTRA:-}"
   case "$target" in
     linux|linux-arm64)
       # make -lX11 resolvable without libx11-dev
@@ -1686,7 +1690,7 @@ cmd_test() {
   need_fpc
   fail=0
   clean_src_units   # never let a stray src/*.ppu shadow an engine edit
-  for t in dom keyframe_anim resizedom sparkstress highlight codearea codefold flexrebuild includes qr svg svg_currentcolor picture canvas_arcto canvas_text hover_ancestors small_percent margin_auto services http docs frond pseudo media webp pdf scanner barcode crypto auth rbacui authflow secrets ssoflow share_items location purchases iframe; do
+  for t in dom keyframe_anim resizedom sparkstress highlight codearea codefold flexrebuild includes qr svg svg_currentcolor picture canvas_arcto canvas_text hover_ancestors small_percent margin_auto services http docs frond pseudo media webp pdf scanner barcode crypto auth rbacui authflow secrets ssoflow share_items location purchases bundle_paths iframe; do
     [ -f "$ROOT/tests/test_$t.pas" ] || continue
     o="$BUILD/test/$t"; mkdir -p "$o"
     "$FPC" -Mdelphi -Fu"$SRC" -FE"$o" -FU"$o" "$ROOT/tests/test_$t.pas" >/dev/null 2>&1 \
@@ -1896,9 +1900,205 @@ proj_release() {
     amazon)        : "${TINA4_KEYSTORE:?release amazon needs a release key — tina4pascal keygen, then export TINA4_KEYSTORE/TINA4_KEY_ALIAS/TINA4_KS_PASS}"
                    TINA4_ANDROID_STORE=amazon build_project android ;;   # signed APK for the Amazon developer console
     ios)           proj_ios_release ;;
+    macos)         proj_macos_release ;;
     win64|windows) proj_win_release ;;
-    *) die "release <android|amazon|ios|win64>" ;;
+    *) die "release <android|amazon|ios|macos|win64>" ;;
   esac
+}
+
+# jget_nested_list <key> — the string entries of a JSON array under <key>
+# anywhere in ./tina4.json (e.g. "macos": {"resources": ["a", "b"]}), one per line.
+jget_nested_list() {
+  sed 's://.*$::' "$PWD/tina4.json" 2>/dev/null | tr '\n' ' ' \
+    | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*\[[^]]*\]" | head -1 \
+    | sed -E 's/^[^[]*\[//; s/\]$//' | grep -oE '"[^"]*"' | tr -d '"'
+}
+
+# release macos — the Mac App Store build. Compiles the project (with StoreKit 2
+# when tina4.json sells products: ios/app/Tina4Store.swift is built for macOS
+# and linked in, and Tina4App installs it instead of the local ledger), wraps
+# it in "<title>.app" with the page, assets/, fonts/ and macos.resources in
+# Contents/Resources, App Sandbox on, then hands Xcode an archive to sign with
+# the team's automatic (cloud-managed) signing and export as a signed .pkg.
+#   TINA4_MACOS_SIGN=adhoc   bundle + ad-hoc signature only (no Apple account;
+#                            what tests/cli/test_macos_release.sh uses)
+proj_macos_release() {
+  [ "$(uname -s)" = "Darwin" ] || die "release macos runs on a Mac (Xcode signs the build)"
+  command -v xcrun >/dev/null 2>&1 || die "release macos needs Xcode (xcode-select --install is not enough)"
+  name="$(jget name "$(basename "$PWD")")"; mtitle="$(jget title "$name")"
+  mbid="$(jget bundleId "")"
+  [ -n "$mbid" ] || die "set \"bundleId\" in tina4.json (the App Store Connect bundle id)"
+  mcat="$(jget category "")"
+  [ -n "$mcat" ] || die "set \"macos\": {\"category\": \"public.app-category.…\"} in tina4.json (the Mac App Store needs a category)"
+  mvname="$(jget versionName 1.0)"; mvcode="$(jget_num versionCode 1)"
+  msign="${TINA4_MACOS_SIGN:-xcode}"
+  msub="macos-store"; mout="$PWD/build/$msub"; mkdir -p "$mout"
+  mextra=""
+  if [ "$(store_products_count)" -gt 0 ] 2>/dev/null; then
+    say "${D}swiftc Tina4Store.swift (StoreKit 2, macOS 12)${Z}"
+    xcrun swiftc -parse-as-library -emit-library -static -module-name Tina4Store \
+      -target "$(uname -m)-apple-macos12.0" -O \
+      -import-objc-header "$ROOT/ios/app/Tina4Store.h" "$ROOT/ios/app/Tina4Store.swift" \
+      -o "$mout/libtina4store.a" || die "swiftc failed (Xcode 15+ needed for StoreKit 2)"
+    msdk="$(xcrun --sdk macosx --show-sdk-path)"
+    mtc="$(dirname "$(dirname "$(xcrun -f swiftc)")")/lib/swift/macosx"
+    # NB: no -WM12.0 — FPC 3.2.2's macOS 12+ target breaks the link (pointer
+    # not aligned in FPC_THREADVARTABLES); Info.plist's LSMinimumSystemVersion
+    # 12.0 keeps the app off older systems instead.
+    mextra="-dTINA4_STOREKIT -k$mout/libtina4store.a -k-L$msdk/usr/lib/swift -k-L$mtc"
+    mextra="$mextra -k-framework -kStoreKit -k-rpath -k/usr/lib/swift"
+  fi
+  # FPC does not recompile a unit when only the -d defines change: if this
+  # build's flags differ from the last one in this folder, start it clean
+  if [ "$(cat "$mout/.flags" 2>/dev/null)" != "$mextra" ]; then
+    find "$mout" -maxdepth 1 \( -name '*.ppu' -o -name '*.o' \) -exec rm -f {} +
+    printf '%s' "$mextra" > "$mout/.flags"
+  fi
+  TINA4_BUILD_SUB="$msub" TINA4_FPC_EXTRA="$mextra" build_project macos
+  [ -x "$mout/$name" ] || die "no binary at build/$msub/$name"
+
+  # ---- the .app bundle --------------------------------------------------
+  mapp="$mout/$mtitle.app"; mres="$mapp/Contents/Resources"
+  rm -rf "$mapp"; mkdir -p "$mapp/Contents/MacOS" "$mres"
+  cp "$mout/$name" "$mapp/Contents/MacOS/$name"
+  for f in "$PWD"/*.html; do [ -f "$f" ] && cp "$f" "$mres/"; done
+  [ -d "$PWD/src/templates" ] && { mkdir -p "$mres/src"; cp -R "$PWD/src/templates" "$mres/src/"; }
+  [ -d "$PWD/assets" ] && cp -R "$PWD/assets" "$mres/"
+  [ -d "$PWD/fonts" ] && { mkdir -p "$mres/fonts"; cp "$PWD"/fonts/*.ttf "$mres/fonts/" 2>/dev/null || true; }
+  jget_nested_list resources | while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    [ -e "$PWD/$r" ] || die "macos.resources: '$r' not found"
+    mkdir -p "$mres/$(dirname "$r")"; cp -R "$PWD/$r" "$mres/$(dirname "$r")/"
+  done
+  micon="$(jget macIcon "")"; miconkey=""
+  if [ -n "$micon" ] && [ -f "$PWD/$micon" ]; then
+    case "$micon" in
+      *.icns) cp "$PWD/$micon" "$mres/AppIcon.icns" ;;
+      *)      sips -s format icns "$PWD/$micon" --out "$mres/AppIcon.icns" >/dev/null 2>&1 ;;
+    esac
+    [ -f "$mres/AppIcon.icns" ] && miconkey="<key>CFBundleIconFile</key><string>AppIcon</string>"
+  fi
+  mxml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+  cat > "$mapp/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>$(mxml "$name")</string>
+  <key>CFBundleIdentifier</key><string>$(mxml "$mbid")</string>
+  <key>CFBundleName</key><string>$(mxml "$mtitle")</string>
+  <key>CFBundleDisplayName</key><string>$(mxml "$mtitle")</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$(mxml "$mvname")</string>
+  <key>CFBundleVersion</key><string>$mvcode</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>$(mxml "$mcat")</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>ITSAppUsesNonExemptEncryption</key><false/>
+  $miconkey
+</dict></plist>
+PLIST
+  # App Sandbox (required on the Mac App Store) + any macos.entitlements keys
+  ments="$mout/$name.entitlements"
+  {
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+      '<plist version="1.0"><dict>' \
+      '  <key>com.apple.security.app-sandbox</key><true/>'
+    jget_nested_list entitlements | while IFS= read -r e; do
+      [ -n "$e" ] && printf '  <key>%s</key><true/>\n' "$(mxml "$e")"
+    done
+    printf '%s\n' '</dict></plist>'
+  } > "$ments"
+  # ad-hoc signature carrying the entitlements; Xcode's export re-signs it
+  codesign --force --sign - --entitlements "$ments" "$mapp" >/dev/null 2>&1 \
+    || die "codesign failed for $mapp"
+  ok "macOS app bundle → build/$msub/$mtitle.app"
+  [ "$msign" = "adhoc" ] && { say "  ad-hoc signed only (TINA4_MACOS_SIGN=adhoc)"; return 0; }
+
+  # ---- archive + Xcode export (automatic signing) -------------------------
+  mteam="$(ios_team)"
+  [ -n "$mteam" ] || die "set TINA4_IOS_TEAM or \"ios\":{\"team\":\"…\"} in tina4.json: the same Apple team signs the Mac build"
+  march="$mout/$name.xcarchive"; rm -rf "$march"
+  mkdir -p "$march/Products/Applications"
+  cp -R "$mapp" "$march/Products/Applications/"
+  cat > "$march/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>ApplicationProperties</key><dict>
+    <key>ApplicationPath</key><string>Applications/$(mxml "$mtitle").app</string>
+    <key>Architectures</key><array><string>$(uname -m)</string></array>
+    <key>CFBundleIdentifier</key><string>$(mxml "$mbid")</string>
+    <key>CFBundleShortVersionString</key><string>$(mxml "$mvname")</string>
+    <key>CFBundleVersion</key><string>$mvcode</string>
+    <key>SigningIdentity</key><string>-</string>
+  </dict>
+  <key>ArchiveVersion</key><integer>2</integer>
+  <key>CreationDate</key><date>$(date -u +%Y-%m-%dT%H:%M:%SZ)</date>
+  <key>Name</key><string>$(mxml "$name")</string>
+  <key>SchemeName</key><string>$(mxml "$name")</string>
+</dict></plist>
+PLIST
+  mexport_opts "$mout/exportOptions.plist" "$mteam" export
+  say "${D}xcodebuild -exportArchive → signed .pkg (Apple Distribution + Mac Installer)${Z}"
+  rm -rf "$mout/export"
+  mlog="$(xcodebuild -exportArchive -archivePath "$march" -exportPath "$mout/export" \
+    -exportOptionsPlist "$mout/exportOptions.plist" -allowProvisioningUpdates 2>&1)"
+  printf '%s\n' "$mlog" | grep -q "EXPORT SUCCEEDED" || {
+    printf '%s\n' "$mlog" | grep -E "error|Error" | head -5
+    die "export failed (signed in to Xcode with the team? bundle id registered?)"
+  }
+  mpkg="$(find "$mout/export" -maxdepth 1 -name '*.pkg' | head -1)"
+  [ -n "$mpkg" ] || die "export produced no .pkg"
+  cp "$mpkg" "$mout/$name.pkg"
+  ok "Mac App Store package → build/$msub/$name.pkg"
+  say "  upload to App Store Connect:  ${D}tina4pascal publish macos${Z}"
+}
+
+# mexport_opts <file> <team> <export|upload> — Xcode export options for the
+# Mac App Store (automatic signing creates the certificates and profile).
+mexport_opts() {
+  cat > "$1" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>method</key><string>app-store-connect</string>
+  <key>teamID</key><string>$2</string>
+  <key>destination</key><string>$3</string>
+  <key>signingStyle</key><string>automatic</string>
+</dict></plist>
+PLIST
+}
+
+# publish macos — upload the release macos build to App Store Connect, with an
+# App Store Connect API key (TINA4_ASC_KEY_ID + TINA4_ASC_ISSUER) or else with
+# the Xcode account (an export with destination=upload), like publish ios.
+proj_publish_macos() {
+  name="$(jget name "$(basename "$PWD")")"; mout="$PWD/build/macos-store"
+  command -v xcrun >/dev/null 2>&1 || die "Xcode command-line tools required"
+  if [ -n "${TINA4_ASC_KEY_ID:-}" ]; then
+    [ -f "$mout/$name.pkg" ] || die "no package — run: tina4pascal release macos"
+    : "${TINA4_ASC_ISSUER:?set TINA4_ASC_ISSUER (App Store Connect issuer id)}"
+    say "→ xcrun altool --upload-app (App Store Connect API key)…"
+    xcrun altool --upload-app -f "$mout/$name.pkg" --type macos \
+      --apiKey "$TINA4_ASC_KEY_ID" --apiIssuer "$TINA4_ASC_ISSUER" \
+      || die "upload failed (key in ~/.appstoreconnect/private_keys/AuthKey_<id>.p8 ? macOS platform added to the app?)"
+  else
+    [ -d "$mout/$name.xcarchive" ] || die "no archive — run: tina4pascal release macos"
+    mteam="$(ios_team)"; [ -n "$mteam" ] || die "set TINA4_IOS_TEAM or tina4.json ios.team"
+    mexport_opts "$mout/uploadOptions.plist" "$mteam" upload
+    say "→ uploading with the Xcode account (no TINA4_ASC_KEY_ID set)…"
+    rm -rf "$mout/upload"
+    mlog="$(xcodebuild -exportArchive -archivePath "$mout/$name.xcarchive" -exportPath "$mout/upload" \
+      -exportOptionsPlist "$mout/uploadOptions.plist" -allowProvisioningUpdates 2>&1)"
+    printf '%s\n' "$mlog" | grep -qE "Upload succeeded|EXPORT SUCCEEDED" || {
+      printf '%s\n' "$mlog" | grep -E "error|Invalid" | head -5
+      die "upload failed (macOS platform added to the app in App Store Connect? build number already used?)"
+    }
+  fi
+  ok "uploaded to App Store Connect — it appears under the macOS app's TestFlight builds"
 }
 
 # release win64 — cross-build the project's Windows .exe and Authenticode-sign it.
@@ -2026,7 +2226,8 @@ proj_publish() {
   case "${1:-}" in
     android) proj_publish_android ;;
     ios)     proj_publish_ios ;;
-    *) die "publish <android|ios>" ;;
+    macos)   proj_publish_macos ;;
+    *) die "publish <android|ios|macos>" ;;
   esac
 }
 
@@ -2685,7 +2886,7 @@ case "$cmd" in
               maven_fetch_lock "$1" || die "maven-fetch: download or checksum verification failed" ;;
   storekit)   if is_project; then proj_storekit "$@"; else die "storekit: run inside a project dir"; fi ;;
   release)    if is_project; then proj_release "$@"; else cmd_release "$@"; fi ;;
-  publish)    if is_project; then proj_publish "$@"; else die "publish: run inside a project dir (publish <android|ios>)"; fi ;;
+  publish)    if is_project; then proj_publish "$@"; else die "publish: run inside a project dir (publish <android|ios|macos>)"; fi ;;
   deploy)     if is_project; then proj_deploy "$@"; else case "${1:-}" in android|ios|macos|win64|windows|linux) cmd_run_target "$@" ;; *) cmd_deploy "$@" ;; esac; fi ;;
   ios)        cmd_ios "$@" ;;
   launch)     cmd_launch "$@" ;;

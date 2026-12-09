@@ -131,6 +131,18 @@ begin
   Check(Tina4RestorePurchases = tcsSuccess, 'memory: restore');
   Check(Tina4Owns('unlock_all'), 'memory: owned after restore');
 
+  // A store's answer arrives later, off any input event (StoreKit on the Mac).
+  // Each delivery raises a one-shot repaint flag the desktop shell's timer takes.
+  Tina4PurchaseTakeRepaint;                       // clear whatever came before
+  Check(not Tina4PurchaseTakeRepaint, 'repaint flag is clear after taking it');
+  Tina4PurchaseDeliver(tpeProducts, tcsSuccess, 'unlock_all', '');
+  Check(Tina4PurchaseTakeRepaint, 'a delivered result asks for a repaint');
+  Check(not Tina4PurchaseTakeRepaint, 'the repaint flag is taken once');
+  Tina4PurchaseDeliverProduct('unlock_all', 'Unlock', '$1.99');
+  Check(Tina4PurchaseTakeRepaint, 'delivered product details ask for a repaint');
+  Tina4PurchaseDeliverOwned(['unlock_all']);
+  Check(Tina4PurchaseTakeRepaint, 'a delivered owned list asks for a repaint');
+
   Writeln(Passed, ' assertions passed, ', Failed, ' failed.');
   if Failed = 0 then begin Writeln('ALL TESTS PASS'); Halt(0); end
   else Halt(1);

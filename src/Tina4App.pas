@@ -38,7 +38,13 @@ uses
   ctypes, Unix, Tina4RenderBackend, Tina4ShellLinux, Tina4Interact;
 {$ENDIF}
 {$IFDEF DARWIN}
-  Tina4RenderBackend, Tina4ShellCocoa, Tina4Interact, Tina4LocationMacOS;
+  Tina4RenderBackend, Tina4ShellCocoa, Tina4Interact, Tina4LocationMacOS,
+  {$IFDEF TINA4_STOREKIT}
+  // Mac App Store build (tina4pascal release macos): purchases go through
+  // StoreKit 2, the same ios/app/Tina4Store.swift linked into the binary
+  Tina4PurchasesIOS,
+  {$ENDIF}
+  Tina4BundlePaths;
 {$ENDIF}
 
 { Give the key-value store a home the first time a windowed app starts, unless
@@ -48,6 +54,10 @@ procedure InitAppStore;
 begin
   if StorePath = '' then
     StoreInit(AppDataDir(ChangeFileExt(ExtractFileName(ParamStr(0)), '')));
+{$IFDEF TINA4_STOREKIT}
+  // the Mac App Store build sells through StoreKit, never the local ledger
+  if not Tina4HasPurchaseAdapter then InstallIOSPurchases;
+{$ENDIF}
   // desktop has no app store: purchases use the local ledger next to the
   // store (Tina4PurchasesLocal), unless the app installed its own adapter
   if not Tina4HasPurchaseAdapter then InstallLocalPurchases;
@@ -810,6 +820,8 @@ begin
 {$IFDEF DARWIN}
   if Tina4LocationMacOSPump then Shell.Invalidate;
 {$ENDIF}
+  // a store answered (StoreKit runs off any input event): show the result
+  if Tina4PurchaseTakeRepaint and (Shell <> nil) then Shell.Invalidate;
   // Blink the text caret ~every 530ms while a field is focused.
   nowMs := GetTickCount64;
   if nowMs - LastCaretMs >= 530 then
@@ -834,10 +846,16 @@ end;
 
 procedure RunApp(const Title, TemplateDir, Template, JsonContext, IconPath: string; W, H: Integer);
 var snap, dk, dout: string; aw, ah: Integer; overlay: Boolean; ix, iy: Single;
+    TemplateDirIn, res: string;
 begin
+  { Launched from a .app (Finder starts it with cwd "/"): the page and its
+    assets are in Contents/Resources. Move there so relative paths resolve. }
+  TemplateDirIn := TemplateDir;
+  if Tina4ResolveBundle(ParamStr(0), GetCurrentDir, TemplateDirIn, Template, res) then
+    SetCurrentDir(res);
   aw := W; ah := H; ParseArgs(snap, aw, ah, overlay, dk, dout, ix, iy);
   GMacW := aw; GMacH := ah;
-  RenderPdfAndExit(TemplateDir, Template, JsonContext, aw);   // --pdf: headless, no window
+  RenderPdfAndExit(TemplateDirIn, Template, JsonContext, aw);   // --pdf: headless, no window
   GShell := TCocoaShell.Create;
   GDriver := TAppDriver.Create;
   GDriver.Shell := GShell;
@@ -847,7 +865,7 @@ begin
   // headless purchases stay in memory (no store file, no ledger) so scripts
   // can buy and restore without leaving anything behind
   if GShell.Headless and not Tina4HasPurchaseAdapter then InstallLocalPurchases;
-  LoadUI(TemplateDir, Template, JsonContext);
+  LoadUI(TemplateDirIn, Template, JsonContext);
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
   if overlay then TinaSetDebugOverlay(True);
   GShell.OnPaint := @GDriver.Paint;

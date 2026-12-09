@@ -5,6 +5,7 @@ options:
   bundleIdPrefix: com.tina4.tests
   deploymentTarget:
     iOS: "17.0"          # SKTestSession.setSimulatedError needs iOS 17
+    macOS: "14.0"        # ... and macOS 14
 settings:
   base:
     CODE_SIGN_STYLE: Manual
@@ -35,7 +36,37 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: ../../../ios/app/Tina4Store.h
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/StoreHost.app/StoreHost"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  # The same tests on macOS: the Mac App Store build links the same Swift file
+  # (tina4pascal release macos).
+  StoreHostMac:
+    type: application
+    platform: macOS
+    sources: [ Host ]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tina4.tests.storehost.mac
+  StoreBridgeTestsMac:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests
+      - path: ../../../ios/app/Tina4Store.swift
+    dependencies:
+      - target: StoreHostMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tina4.tests.storebridge.mac
+        SWIFT_OBJC_BRIDGING_HEADER: ../../../ios/app/Tina4Store.h
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/StoreHostMac.app/Contents/MacOS/StoreHostMac"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
+  StoreBridgeTestsMac:
+    build:
+      targets:
+        StoreHostMac: all
+        StoreBridgeTestsMac: [test]
+    test:
+      targets: [ StoreBridgeTestsMac ]
   StoreBridgeTests:
     build:
       targets:

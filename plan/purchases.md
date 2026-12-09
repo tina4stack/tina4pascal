@@ -125,13 +125,16 @@ Tina4ProductPrice('unlock_all'): string;          // localised price from the st
 - [ ] Example in `examples/` with one product
 
 ## Parity (platforms)
-| Feature | macOS / headless | iOS | Android Play | Android Amazon |
-|---------|------------------|-----|--------------|----------------|
-| load products + price | ✅ (id only, no price) | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
-| buy | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
-| restore | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
-| owned at launch, offline | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
-| refund / revoke seen | ✅ | 🟡 built, not run | 🟡 owned-list sync, not run | 🟡 cancelled receipts dropped, not run |
+| Feature | macOS / headless | macOS App Store | iOS | Android Play | Android Amazon |
+|---------|------------------|-----------------|-----|--------------|----------------|
+| load products + price | ✅ (id only, no price) | 🟡 StoreKit tests on macOS, app not run | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
+| buy | ✅ | 🟡 StoreKit tests on macOS, app not run | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
+| restore | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
+| owned at launch, offline | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run | 🟡 built, not run |
+| refund / revoke seen | ✅ | 🟡 built, not run | 🟡 built, not run | 🟡 owned-list sync, not run | 🟡 cancelled receipts dropped, not run |
+
+The macOS App Store column is `release macos` (plan/macos-app-store.md): the
+same `Tina4Store.swift` as iOS, linked into the Mac binary.
 
 Built from macOS only; the Windows CLI does not apply the store gate yet.
 
