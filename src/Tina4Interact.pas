@@ -260,6 +260,13 @@ uses
   Tina4HTMLDom, Tina4HTMLLayout, Tina4Elements, Tina4Events, Tina4Frond, Tina4Http, Tina4Services,
   Tina4Canvas2D, Tina4Builtins, Tina4Pages, Tina4CodeFold;
 
+const
+  { How far (CSS px) a finger may roll between down and up and still be a tap.
+    UIKit's tap recogniser allows ~10pt and Android's touch slop is 8dp; at 4
+    the engine dropped taps the OS had already recognised (a real fingertip
+    rolls 4-10pt, the Simulator's mouse never moves). }
+  TAP_SLOP = 10;
+
 type
   TEmbedRec = record
     Src, Poster: string;
@@ -2354,7 +2361,7 @@ begin
            Exit;
          end;
          dx := cx - GLastX; dy := cy - GLastY; GLastX := cx; GLastY := cy;
-         if (Abs(cx - GDownX) > 4) or (Abs(cy - GDownY) > 4) then
+         if (Abs(cx - GDownX) > TAP_SLOP) or (Abs(cy - GDownY) > TAP_SLOP) then
          begin GMoved := True; SetActiveTag(nil); end;   // a drag cancels :active
          GVelX := GVelX * 0.5 + dx * 0.5;      // responsive velocity
          GVelY := GVelY * 0.5 + dy * 0.5;

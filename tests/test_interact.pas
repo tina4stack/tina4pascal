@@ -305,6 +305,30 @@ begin
     for i := 1 to 6 do TapId('agree');    // 6 more Builds, InjectPseudo each time
     Check(True, 'no crash after a burst of pseudo-page rebuilds');
 
+    // ---- a real fingertip rolls a few points during a tap -----------------
+    // iOS delivers down, a move, then the tap recogniser's up (UIKit allows
+    // ~10pt of movement in a tap; Android's touch slop is 8dp). A 6px roll is
+    // still a tap; a 20px drag is a scroll and must not activate the control.
+    BoxCentre('agree', selX, selY, ok);
+    Check(ok, 'checkbox found for the finger-roll tap');
+    if ok then
+    begin
+      ok := TinaHasAttr('agree', 'checked');
+      TinaTouch(0, selX, selY);
+      TinaTouch(2, selX + 6, selY + 2);
+      TinaTouch(1, selX + 6, selY + 2);
+      Frame;
+      Check(TinaHasAttr('agree', 'checked') <> ok,
+            'a tap with a 6px finger roll still toggles the checkbox');
+      ok := TinaHasAttr('agree', 'checked');
+      TinaTouch(0, selX, selY);
+      TinaTouch(2, selX + 20, selY);
+      TinaTouch(1, selX + 20, selY);
+      Frame;
+      Check(TinaHasAttr('agree', 'checked') = ok,
+            'a 20px drag is not a tap (checkbox unchanged)');
+    end;
+
     // A fixed footer remains in viewport coordinates after document scrolling.
     TinaSetHtml('<body style="margin:0"><div style="height:1200px">Long page</div>' +
       '<a id="fixed-link" href="https://example.test/fixed" style="position:fixed;' +
