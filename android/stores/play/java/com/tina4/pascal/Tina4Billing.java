@@ -151,6 +151,31 @@ public final class Tina4Billing {
     }
 
     private static void launch(String id) {
+        if (!products.containsKey(id)) {
+            // The launch-time query failed (offline, or not published yet): ask
+            // Play once more for this product instead of failing until restart.
+            List<QueryProductDetailsParams.Product> one = new ArrayList<>();
+            one.add(QueryProductDetailsParams.Product.newBuilder()
+                .setProductId(id).setProductType(BillingClient.ProductType.INAPP).build());
+            client.queryProductDetailsAsync(
+                QueryProductDetailsParams.newBuilder().setProductList(one).build(),
+                (r, res) -> onMain(() -> {
+                    List<ProductDetails> found = res == null ? null : res.getProductDetailsList();
+                    if (r.getResponseCode() == BillingClient.BillingResponseCode.OK
+                            && found != null && !found.isEmpty()) {
+                        ProductDetails d = found.get(0);
+                        products.put(d.getProductId(), d);
+                        ProductDetails.OneTimePurchaseOfferDetails o = d.getOneTimePurchaseOfferDetails();
+                        nativeProduct(d.getProductId(), d.getName(), o == null ? "" : o.getFormattedPrice());
+                    }
+                    launchLoaded(id);
+                }));
+            return;
+        }
+        launchLoaded(id);
+    }
+
+    private static void launchLoaded(String id) {
         ProductDetails d = products.get(id);
         Activity a = MainActivity.current();
         if (d == null || a == null) {

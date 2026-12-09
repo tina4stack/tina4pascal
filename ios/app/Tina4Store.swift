@@ -52,6 +52,17 @@ final class Tina4Store {
         _ = await syncOwned()
     }
 
+    /// The product for Buy. When the launch-time load failed (no network yet, or
+    /// a product the App Store had not published yet), ask the store once more
+    /// instead of failing until the app restarts.
+    private func loaded(_ id: String) async -> Product? {
+        if let p = products[id] { return p }
+        guard let p = try? await Product.products(for: [id]).first else { return nil }
+        products[p.id] = p
+        tina4_purchase_product(p.id, p.displayName, p.displayPrice)
+        return p
+    }
+
     /// Send the complete list of products the user owns now (refunded and
     /// revoked purchases are not in it).
     @discardableResult
@@ -68,7 +79,7 @@ final class Tina4Store {
     }
 
     func buy(_ id: String) async {
-        guard let product = products[id] else {
+        guard let product = await loaded(id) else {
             report(.purchase, .unavailable, id, "product not loaded from the App Store")
             return
         }

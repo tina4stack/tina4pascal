@@ -1,0 +1,18 @@
+{
+  "identifier" : "61902AF9-1B3F-4A68-9E40-0F6984D5B7DA",
+  "nonRenewingSubscriptions" : [ ],
+  "products" : [
+    {
+      "displayPrice" : "1.99",
+      "familyShareable" : false,
+      "internalID" : "6000000",
+      "localizations" : [ { "description" : "Unlock everything", "displayName" : "Unlock everything", "locale" : "en_US" } ],
+      "productID" : "unlock_all",
+      "referenceName" : "Unlock everything",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : { },
+  "subscriptionGroups" : [ ],
+  "version" : { "major" : 4, "minor" : 0 }
+}

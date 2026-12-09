@@ -1,0 +1,45 @@
+# StoreKit bridge tests: ios/app/Tina4Store.swift against Apple's local StoreKit
+# test store (SKTestSession + Products.storekit). Run with tests/ios/test_storekit.sh.
+name: Tina4StoreKitTests
+options:
+  bundleIdPrefix: com.tina4.tests
+  deploymentTarget:
+    iOS: "17.0"          # SKTestSession.setSimulatedError needs iOS 17
+settings:
+  base:
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  StoreHost:
+    type: application
+    platform: iOS
+    sources: [ Host ]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tina4.tests.storehost
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  StoreBridgeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+      - path: ../../../ios/app/Tina4Store.swift
+    dependencies:
+      - target: StoreHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tina4.tests.storebridge
+        SWIFT_OBJC_BRIDGING_HEADER: ../../../ios/app/Tina4Store.h
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/StoreHost.app/StoreHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  StoreBridgeTests:
+    build:
+      targets:
+        StoreHost: all
+        StoreBridgeTests: [test]
+    test:
+      targets: [ StoreBridgeTests ]

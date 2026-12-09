@@ -439,6 +439,14 @@ tools/run-compliance.sh          # reftest suite → PASS/FAIL table
 tools/compare.sh bootstrap_test  # stack our render over Chrome for a page
 ```
 
+Store bridges are tested against the real store test tools (macOS + Xcode for
+iOS, the Android SDK for the APK checks):
+
+```sh
+tests/ios/test_storekit.sh            # StoreKit bridge on a Simulator (TINA4_SIM=<name|udid>)
+tests/cli/test_android_billing.sh     # billing plumbing; TINA4_TEST_APK=<app> also builds APKs
+```
+
 ## Releases
 
 Signed downloads (Windows Authenticode + Linux/macOS GPG) are on the
