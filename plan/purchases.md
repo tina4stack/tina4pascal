@@ -175,6 +175,10 @@ Built from macOS only; the Windows CLI does not apply the store gate yet.
       meta-data.
 - [ ] iOS simulator with the `.storekit` file: buy, cancel, Ask to Buy pending,
       refund (from Xcode's transaction manager), restore
+      - [x] Buy after a failed product load (`tests/ios/test_storekit.sh`,
+        2026-12-09, iPhone 18 Pro Simulator): retries the load and reaches the
+        purchase; still reports unavailable when the retry fails or the store
+        does not sell the id. See plan/storekit-buy-retry.md.
 - [ ] Play: internal testing track with a licence tester: buy, cancel, slow
       card (pending), refund from Play Console shows not owned on next launch
 - [ ] Amazon: App Tester on a Fire tablet or emulator: buy, cancel, restore
