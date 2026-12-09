@@ -35,9 +35,39 @@ function DispatchActionArgs(const Name, Args: string): Boolean;
 { Drop all registrations (e.g. when an app tears down). }
 procedure ClearActions;
 
+type
+  { Runs when a page's DOM is ready. }
+  TTina4ReadyProc = procedure;
+
+{ Run Proc each time a page's DOM is loaded, after it is parsed and before it is
+  first laid out and painted, so an app can put its initial state on the page
+  (BuiltinsRoot is the new DOM). Several procs run in registration order. A
+  relayout of the same page does not run them again; a new page does.
+  <include src> content arrives later, so it is not in the DOM yet. }
+procedure OnDocumentReady(Proc: TTina4ReadyProc);
+
+{ Called by the page loader (Tina4Interact.ParseDoc): run every ready proc. }
+procedure FireDocumentReady;
+
 implementation
 
 uses SysUtils;
+
+var
+  ReadyProcs: array of TTina4ReadyProc;
+
+procedure OnDocumentReady(Proc: TTina4ReadyProc);
+begin
+  if not Assigned(Proc) then Exit;
+  SetLength(ReadyProcs, Length(ReadyProcs) + 1);
+  ReadyProcs[High(ReadyProcs)] := Proc;
+end;
+
+procedure FireDocumentReady;
+var i: Integer;
+begin
+  for i := 0 to High(ReadyProcs) do ReadyProcs[i]();
+end;
 
 type
   TEntry = record
