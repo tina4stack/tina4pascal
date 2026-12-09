@@ -63,7 +63,8 @@ tests, and wrong for a store build, so the store build must never ship it.
       FPC's `-WM12.0` breaks the link (`pointer not aligned in
       FPC_THREADVARTABLES`), so the binary keeps FPC's 11.0 target and
       Info.plist's `LSMinimumSystemVersion` 12.0 enforces the floor.
-- [x] CLI `publish macos` (written; first real upload is Knight's Tour): upload like `publish ios`.
+- [x] CLI `publish macos` (Knight's Tour build 4 uploaded with the Xcode
+      account and processed to Ready to Submit, 2026-12-09): upload like `publish ios`.
 - [x] Docs: README test commands + a Mac App Store section in
       docs/TOOLING-DISTRIBUTION.md.
 - [x] `plan/purchases.md`: a macOS App Store column in the parity table.
