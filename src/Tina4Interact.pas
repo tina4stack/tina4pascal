@@ -1312,6 +1312,12 @@ begin
   end;
   GSheet.SetMediaContext(W, GViewH, GDarkMode);   // @media: viewport width + dark scheme
   LoadFontFaces;                          // @font-face: register downloadable fonts
+  { The page's DOM is ready: let the app put its initial state on it BEFORE the
+    first layout, so frame 1 shows the app's state, not the template defaults.
+    The build below reads the mutated tree, so their dirty flag is spent. }
+  BuiltinsRoot := GParser.Root;
+  FireDocumentReady;
+  BuiltinsDirty := False;
   GEngine := TLayoutEngine.Create(GCanvas, GSheet);
   GRoot := GEngine.Build(GParser.Root, W, GViewH);
   GLayoutW := W; GLayoutViewH := GViewH;
