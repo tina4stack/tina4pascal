@@ -133,6 +133,6 @@ arm64 (Intel Macs cannot get it; the iPad-on-Mac route has the same limit).
       cleaned when the flags change (`.flags` stamp); test section 3 covers it.
 
 ## Commits
-- (hash  description)
+- d946b0b  Mac App Store release: release macos / publish macos with StoreKit 2
 
-## Status: In progress (plan)
+## Status: In progress (tina4pascal done; Knight's Tour Mac release pending)
