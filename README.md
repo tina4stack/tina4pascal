@@ -445,6 +445,8 @@ iOS, the Android SDK for the APK checks):
 ```sh
 tests/ios/test_storekit.sh            # StoreKit bridge on a Simulator (TINA4_SIM=<name|udid>)
 tests/cli/test_android_billing.sh     # billing plumbing; TINA4_TEST_APK=<app> also builds APKs
+tests/ios/test_storekit.sh macos      # the same StoreKit bridge tests on this Mac
+tests/cli/test_macos_release.sh       # release macos bundle; TINA4_TEST_EXPORT=1 also signs a .pkg
 ```
 
 ## Releases

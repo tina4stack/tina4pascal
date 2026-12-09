@@ -62,6 +62,10 @@ procedure Tina4PurchaseDeliverProduct(const Id, Title, Price: string);
 { The store's complete list of owned products: listed ids become owned, every
   other registered id is cleared. }
 procedure Tina4PurchaseDeliverOwned(const OwnedIds: array of string);
+{ True once after any purchase news reached the app (then False until the
+  next). A store answers later, off any input event; a desktop shell's timer
+  takes this and repaints, the way the iOS view repaints on Tina4Redraw. }
+function Tina4PurchaseTakeRepaint: Boolean;
 
 implementation
 
@@ -78,6 +82,7 @@ var
   GRestore: TTina4PurchaseRestoreProc = nil;
   GCallback: TTina4PurchaseProc = nil;
   GProducts: array of TProductInfo;
+  GRepaint: Boolean = False;
 
 const
   KeyPrefix = 'tina4.purchase.';
@@ -184,7 +189,14 @@ end;
 procedure Notify(Event: TTina4PurchaseEvent; Status: TTina4CapabilityStatus;
   const Id, Error: string);
 begin
+  GRepaint := True;
   if Assigned(GCallback) then GCallback(Event, Status, Id, Error);
+end;
+
+function Tina4PurchaseTakeRepaint: Boolean;
+begin
+  Result := GRepaint;
+  GRepaint := False;
 end;
 
 procedure Tina4PurchaseDeliver(Event: TTina4PurchaseEvent;

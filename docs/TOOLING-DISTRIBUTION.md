@@ -120,6 +120,37 @@ id / version, bundling `--dump-html` as the UI.
   `versionCode` (build number). TestFlight = upload + add testers; App Store
   = submit for review.  ✅
 
+### Mac App Store (`release macos` / `publish macos`)
+- `tina4pascal release macos` → `build/macos-store/<title>.app` and
+  `build/macos-store/<name>.pkg`:
+  - **Purchases**: when `tina4.json` sells products, `ios/app/Tina4Store.swift`
+    is compiled for macOS 12 (`swiftc -emit-library -static`) and linked into
+    the FPC binary with `-dTINA4_STOREKIT`, so `RunApp` sells through
+    StoreKit 2, never the local ledger that `build macos` uses for development.
+    An app that sells nothing links no StoreKit.
+  - **Bundle**: the project's root `*.html`, `src/templates/`, `assets/` and
+    `fonts/` go to `Contents/Resources`, plus anything listed in
+    `"macos": {"resources": [...]}`. `RunApp` finds them there when Finder
+    starts the app with the working directory `/` (`Tina4BundlePaths`).
+  - **Info.plist** from `tina4.json`: `bundleId`, `title`, `versionName`,
+    `versionCode` (build number), `macIcon` (`.icns`, or a PNG converted with
+    `sips`), and `"macos": {"category": "public.app-category.…"}` (required).
+    Minimum macOS 12.0 (StoreKit 2).
+  - **App Sandbox** is always on; add keys with
+    `"macos": {"entitlements": ["com.apple.security.network.client"]}`.
+  - **Signing**: the bundle goes into an `.xcarchive` that
+    `xcodebuild -exportArchive -allowProvisioningUpdates` signs with the team's
+    automatic signing (Apple Distribution, Mac Installer, Mac App Store
+    profile). No certificates to create by hand. Needs the Apple Team ID
+    (`ios.team` / `TINA4_IOS_TEAM`) and an Apple ID signed in to Xcode.
+  - `TINA4_MACOS_SIGN=adhoc` stops after an ad-hoc-signed bundle (no Apple
+    account; used by `tests/cli/test_macos_release.sh`).
+  - Apple Silicon (arm64) only: FPC here has no x86_64-darwin target.
+- `tina4pascal publish macos` → uploads like `publish ios` (API key with
+  `altool --type macos`, or the Xcode account). Add the **macOS platform** to
+  the app's App Store Connect record first; one record with both platforms
+  shares its in-app purchases (universal purchase).
+
 ## What a user must supply for the stores (checklist)
 - **Play**: a Google Play Developer account; a **release keystore** (`tina4pascal
   keygen`, kept in `~/.tina4/keystores`); a Play **service-account JSON** for
