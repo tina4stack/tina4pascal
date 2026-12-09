@@ -27,6 +27,6 @@ Simulator's mouse never moves, so it only showed on devices.
       2026-12-09).
 
 ## Commits
-- (hash  description)
+- e4d11d1  A tap survives a small finger roll (tap slop 4 -> 10 CSS px)
 
-## Status: In progress
+## Status: Complete
