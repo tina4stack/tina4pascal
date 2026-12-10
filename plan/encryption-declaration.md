@@ -45,3 +45,6 @@ encryption questions for each upload ("Missing Compliance").
   ios build 8/0, StoreKit iOS 7/0 and macOS 7/0, android billing 46/0
   (Knight's Tour APK). Not run: record ios/android (needs a device; the
   change does not touch `record`).
+
+## Commits
+- 2555b1c CLI: export compliance from tina4.json (PR #56)
