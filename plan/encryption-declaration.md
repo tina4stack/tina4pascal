@@ -1,6 +1,6 @@
 # Declare encryption use in the build
 
-## Status: Built 2026-12-10, PR open (awaiting review)
+## Status: Done (approved 2026-12-10, merged 2026-12-10)
 
 Decision: ADR-0020.
 
@@ -25,7 +25,7 @@ encryption questions for each upload ("Missing Compliance").
       (App Store Connect asks, as today).
 - [x] `release macos`: the same rule, replacing the hard-coded `false`.
 - [x] Docs: TOOLING-DISTRIBUTION.md (iOS and Mac sections).
-- [ ] Knight's Tour tina4.json (waits for the developer to confirm the answer): `"usesNonExemptEncryption": false` (the
+- [x] Knight's Tour tina4.json (confirmed by the developer; knights-move ed41a2d): `"usesNonExemptEncryption": false` (the
       answer given for builds 1 to 4: no encryption beyond Apple's own).
 
 ## Tests (real builds)
@@ -47,4 +47,4 @@ encryption questions for each upload ("Missing Compliance").
   change does not touch `record`).
 
 ## Commits
-- 2555b1c CLI: export compliance from tina4.json (PR #56)
+- 2555b1c CLI: export compliance from tina4.json (PR #56, merged 541cc10)
