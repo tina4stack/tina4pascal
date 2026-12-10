@@ -45,4 +45,4 @@ each built app with its source.
       macos release 24/24; storekit iOS 4/4 + icon, macOS 4/4.
 
 ## Commits
-- (pending)
+- 256c0ee Icons: a full-bleed default, one Mac icon rule, built icons tested
