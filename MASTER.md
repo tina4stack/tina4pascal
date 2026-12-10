@@ -80,6 +80,7 @@ gets an **ADR**. Conventions and templates: [`plan/README.md`](plan/README.md).
 - [fixed-hit-testing-after-scroll](plan/fixed-hit-testing-after-scroll.md) — restore fixed-control taps after document scrolling
 - [ios-safe-area-env-and-footer](plan/ios-safe-area-env-and-footer.md) — expose iOS insets for safe fixed footers
 - [purchases](plan/purchases.md) — in-app purchases (App Store, Google Play, Amazon Fire) behind Tina4Purchases
+- [app-icons](plan/app-icons.md) — full-bleed default icon; one Mac icon rule for `dev` and `release macos`; built icons tested against their source
 
 ## Skills
 

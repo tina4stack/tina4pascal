@@ -149,6 +149,14 @@ EOF
   check "Amazon key shipped as an asset"     'unzip -l "$a3" | grep -q "assets/AppstoreAuthenticationKey.pem"'
   check "Amazon keeps the app minSdk"        '[ "$(sdk "$a3")" = "$(sdk "$a2")" ]'
   check "Play raises minSdk to 23"           '[ "$(sdk "$a1")" -ge 23 ]'
+  # the launcher icon in the APK is the project's own (its android/res, else its icon)
+  xcrun swiftc -O "$ROOT/tests/cli/image-probe.swift" -o "$T/probe" 2>/dev/null
+  apkicon="$(unzip -l "$a2" | awk '{print $4}' | grep -E 'mipmap-xxxhdpi[^/]*/ic_launcher\.png$' | head -1)"
+  unzip -p "$a2" "$apkicon" > "$T/apk-icon.png" 2>/dev/null
+  if [ -f "$none/android/res/mipmap-xxxhdpi/ic_launcher.png" ]; then ref="$none/android/res/mipmap-xxxhdpi/ic_launcher.png"
+  else ref="$none/$(cd "$none" && sed -n 's/.*"icon"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' tina4.json | head -1)"; fi
+  d="$("$T/probe" diff "$T/apk-icon.png" "$ref" 2>/dev/null)"
+  check "APK launcher icon is the project's ($apkicon, diff $d)" "awk 'BEGIN{exit !(\"$d\" != \"\" && $d >= 0 && $d < 12)}'"
 fi
 
 echo "android billing: $pass passed, $fail failed"

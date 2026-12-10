@@ -732,6 +732,41 @@ project_icon() {
   printf '%s' "$ROOT/branding/icon.png"
 }
 
+# tina4-icon-tool (tools/icon-tool.swift): icon images with macOS's own
+# frameworks, built once into $TINA4_HOME/bin. Prints its path.
+icon_tool() {
+  _it="$TINA4_HOME/bin/tina4-icon-tool"; _is="$SELF/icon-tool.swift"
+  if [ ! -x "$_it" ] || [ "$_is" -nt "$_it" ]; then
+    mkdir -p "$TINA4_HOME/bin"
+    xcrun swiftc -O "$_is" -o "$_it" > "$TINA4_HOME/icon-tool-build.log" 2>&1 \
+      || { bad "could not build the icon tool — see $TINA4_HOME/icon-tool-build.log"; return 1; }
+  fi
+  printf '%s\n' "$_it"
+}
+
+# mac_icon_into <projdir> <dest.icns> — the ONE Mac icon rule (dev + release):
+# tina4.json "macIcon" (.icns as is, or a png), else assets/icon.icns, else the
+# project's own icon (project_icon: "icon", assets/icon.png), else the brand.
+# A square, opaque png gets the macOS rounded-square shape; macOS, unlike iOS
+# and Android, does not mask icons itself.
+mac_icon_into() {
+  _md="$1"; _mo="$2"
+  _mm="$(cd "$_md" && jget macIcon "")"
+  if [ -n "$_mm" ] && [ -f "$_md/$_mm" ]; then
+    case "$_mm" in *.icns) cp "$_md/$_mm" "$_mo"; return ;; esac
+    _msrc="$_md/$_mm"
+  elif [ -f "$_md/assets/icon.icns" ]; then
+    cp "$_md/assets/icon.icns" "$_mo"; return
+  else
+    _msrc="$(cd "$_md" && project_icon)"
+  fi
+  if [ "$_msrc" = "$ROOT/branding/icon.png" ] && [ -f "$ROOT/branding/AppIcon.icns" ]; then
+    cp "$ROOT/branding/AppIcon.icns" "$_mo"; return
+  fi
+  _mit="$(icon_tool)" || return 1
+  "$_mit" icns "$_msrc" "$_mo"
+}
+
 # icon_into <src.png> <dest.png> — write src at dest's OWN pixel size (sips on
 # macOS), so a 1024² icon doesn't land full-size in every launcher density.
 icon_into() {
@@ -1833,10 +1868,7 @@ cmd_dev() {
   dapp="$o/$dname.app"; rm -rf "$dapp"
   mkdir -p "$dapp/Contents/MacOS" "$dapp/Contents/Resources"
   cp "$o/app" "$dapp/Contents/MacOS/$dname"
-  dmac="$(cd "$d" && jget macIcon "")"
-  if [ -n "$dmac" ] && [ -f "$d/$dmac" ]; then cp "$d/$dmac" "$dapp/Contents/Resources/AppIcon.icns"
-  elif [ -f "$d/assets/icon.icns" ]; then cp "$d/assets/icon.icns" "$dapp/Contents/Resources/AppIcon.icns"
-  elif [ -f "$ROOT/branding/AppIcon.icns" ]; then cp "$ROOT/branding/AppIcon.icns" "$dapp/Contents/Resources/AppIcon.icns"; fi
+  mac_icon_into "$d" "$dapp/Contents/Resources/AppIcon.icns" || true
   cat > "$dapp/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1970,14 +2002,10 @@ proj_macos_release() {
     [ -e "$PWD/$r" ] || die "macos.resources: '$r' not found"
     mkdir -p "$mres/$(dirname "$r")"; cp -R "$PWD/$r" "$mres/$(dirname "$r")/"
   done
-  micon="$(jget macIcon "")"; miconkey=""
-  if [ -n "$micon" ] && [ -f "$PWD/$micon" ]; then
-    case "$micon" in
-      *.icns) cp "$PWD/$micon" "$mres/AppIcon.icns" ;;
-      *)      sips -s format icns "$PWD/$micon" --out "$mres/AppIcon.icns" >/dev/null 2>&1 ;;
-    esac
-    [ -f "$mres/AppIcon.icns" ] && miconkey="<key>CFBundleIconFile</key><string>AppIcon</string>"
-  fi
+  # every store app has an icon (see mac_icon_into)
+  mac_icon_into "$PWD" "$mres/AppIcon.icns" || die "could not make the app icon"
+  [ -s "$mres/AppIcon.icns" ] || die "could not make the app icon"
+  miconkey="<key>CFBundleIconFile</key><string>AppIcon</string>"
   mxml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
   cat > "$mapp/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

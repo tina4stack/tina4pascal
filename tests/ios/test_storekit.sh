@@ -38,3 +38,13 @@ p, f, k = s.get("passedTests", 0), s.get("failedTests", 0), s.get("skippedTests"
 print(f"storekit ({sys.argv[2]}): {p} passed, {f} failed, {k} skipped")
 sys.exit(0 if f == 0 and k == 0 and p > 0 else 1)
 PY
+[ $? -eq 0 ] || exit 1
+# the iOS test host carries the brand icon (it shows on the simulator's home screen)
+if [ "$scheme" = StoreBridgeTests ]; then
+  host="$(find "$DD/Build/Products" -name StoreHost.app -maxdepth 2 | head -1)"
+  if /usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$host/Info.plist" 2>/dev/null | grep -q AppIcon; then
+    echo "storekit: StoreHost has its app icon"
+  else
+    echo "FAIL: StoreHost has no app icon"; exit 1
+  fi
+fi
