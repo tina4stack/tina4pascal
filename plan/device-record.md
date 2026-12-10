@@ -1,6 +1,6 @@
 # Record a device's screen
 
-## Status: In progress (approved 2026-12-10)
+## Status: Done, in review (approved 2026-12-10)
 
 ## Outcome
 `tina4pascal record <android|ios> [out.mp4] [--duration N]` saves a real video
@@ -48,7 +48,10 @@ screen recording from a physical device. Decision record: ADR-0019.
       aspect).
 - [x] Mutation: `ios_udid` as on main → red ("recorded a physical device,
       not a simulator").
-- [ ] Full suites at HEAD.
+- [x] Full suites at HEAD (f3456f1), zero skips: `tina4pascal test` 40/40
+      suites, compliance 225/0, raster 11/0, macos release 24/0, StoreKit
+      iOS 4/0 and macOS 4/0, android billing 45/0 (Knight's Tour APK),
+      record ios 21/0 (iPhone 12 Pro), record android 19/0 (emulator).
 
 ## Commits
-- (pending)
+- f3456f1 CLI: record a device's screen (record android|ios, record stop)
