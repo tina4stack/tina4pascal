@@ -92,4 +92,48 @@ final class StoreBridgeTests: XCTestCase {
         reachedPurchase(Wire.purchases().last, "unlock_all")
         XCTAssertEqual(Wire.products.count, 1, "no second product report when it was already loaded")
     }
+
+    // Repeated taps while the purchase sheet is on its way (Knight's Tour
+    // build 4, TestFlight): only the first buy may reach Product.purchase(),
+    // or every tap queues another sheet.
+    func testABuyWhileOneIsInFlightStartsNoSecondPurchase() async throws {
+        let store = Tina4Store()
+        await store.start(["unlock_all"])
+
+        async let first: Void = store.buy("unlock_all")
+        async let second: Void = store.buy("unlock_all")
+        async let third: Void = store.buy("unlock_all")
+        _ = await (first, second, third)
+
+        XCTAssertEqual(Wire.purchases().count, 1, "one purchase for three taps")
+        reachedPurchase(Wire.purchases().first, "unlock_all")
+    }
+
+    // The guard lasts only as long as the purchase: once it has answered, the
+    // next tap buys again (a cancelled or failed purchase must be retryable).
+    func testTheNextBuyWorksOnceThePurchaseHasAnswered() async throws {
+        let store = Tina4Store()
+        await store.start(["unlock_all"])
+
+        await store.buy("unlock_all")
+        await store.buy("unlock_all")
+
+        XCTAssertEqual(Wire.purchases().count, 2)
+        reachedPurchase(Wire.purchases().last, "unlock_all")
+    }
+
+    // A failed product load must not leave the id stuck as "buying".
+    func testBuyAfterAnUnavailableBuyStillTries() async throws {
+        try await offline()
+        let store = Tina4Store()
+        await store.start(["unlock_all"])
+        await store.buy("unlock_all")
+        XCTAssertEqual(Wire.purchases().map(\.status), [5])
+
+        try await session.setSimulatedError(nil, forAPI: .loadProducts)
+        await store.buy("unlock_all")
+
+        XCTAssertEqual(Wire.purchases().count, 2)
+        reachedPurchase(Wire.purchases().last, "unlock_all")
+    }
 }
