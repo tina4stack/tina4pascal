@@ -34,9 +34,14 @@ Cause, from the code:
       Plus: the next buy works once a purchase answered, and after an
       unavailable one (both red when the guard never clears). 7/7 on iOS
       Simulator and macOS.
-- [ ] The existing StoreKit, purchases and Android billing suites stay green.
-- Not covered: the Java guard on a device (no Play/Amazon test device here;
-  the billing plumbing test only checks it compiles and is wired).
+- [x] The existing suites stay green: StoreKit 7/7 (iOS + macOS), Android
+      billing 45/45 with Play and Amazon APKs built (the Java guard compiles),
+      `tina4pascal test` all pass.
+- [x] Found while shipping: `release macos`, `publish macos` and `publish ios`
+      ended silently (exit 70) when Xcode's export failed. They now print
+      Xcode's error; `tests/cli/test_macos_release.sh` 30/30, red before (3).
+- Not covered: the Java guard running on a device (no Play/Amazon device
+  here); it is compiled into both APKs.
 
 ## Ship
 - tina4pascal PR; merge on your word.
