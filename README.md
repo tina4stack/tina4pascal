@@ -230,7 +230,7 @@ Everything you drive the stack with — by hand, from an IDE, or from an AI agen
 
 | Tool | Where | What it does |
 |---|---|---|
-| **`tools/tina4pascal`** | macOS / Linux (POSIX sh) | `setup · doctor · init · build · run · render · dom · boxes · inspect · debug · script · deploy · emulator · screenshot · compliance` |
+| **`tools/tina4pascal`** | macOS / Linux (POSIX sh) | `setup · doctor · init · build · run · render · dom · boxes · inspect · debug · script · deploy · emulator · screenshot · record · compliance` |
 | **`tools/tina4pascal.ps1`** | Windows (PowerShell) | same surface, native to Windows; `build {win64,win32,linux,android,all}`, `setup android`, `doctor` |
 | **`tools/mcp`** | any MCP client (tina4-python) | **MCP server** — exposes the whole loop (`tina4_init/build/run/render/dom/boxes/inspect/script/debug/deploy/screenshot`) so any agent or IDE drives it. Tool-agnostic quick-start in [tools/mcp/README.md](tools/mcp/README.md) |
 | **`skills/tina4pascal-developer`** | any skill-aware agent | agent skill: architecture rules, toolchain formula, verification discipline (`./scripts/install-skills.sh`; presets for Claude Code · Codex · Cursor) |
