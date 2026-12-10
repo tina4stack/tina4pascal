@@ -82,6 +82,7 @@ gets an **ADR**. Conventions and templates: [`plan/README.md`](plan/README.md).
 - [ios-safe-area-env-and-footer](plan/ios-safe-area-env-and-footer.md) — expose iOS insets for safe fixed footers
 - [purchases](plan/purchases.md) — in-app purchases (App Store, Google Play, Amazon Fire) behind Tina4Purchases
 - [device-record](plan/device-record.md) — `tina4pascal record android|ios` for App Review screen recordings
+- [app-icons](plan/app-icons.md) — full-bleed default icon; one Mac icon rule for `dev` and `release macos`; built icons tested against their source
 
 ## Skills
 

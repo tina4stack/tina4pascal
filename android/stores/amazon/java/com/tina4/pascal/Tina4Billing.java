@@ -45,11 +45,23 @@ public final class Tina4Billing {
 
     private Tina4Billing() {}
 
+    // a purchase on its way (0 = none): a second tap must not open a second
+    // dialog. Cleared by any purchase result; 60 s safety in case none comes.
+    private static long buyingSince = 0;
+
+    private static boolean startBuying() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (buyingSince != 0 && now - buyingSince < 60_000) return false;
+        buyingSince = now;
+        return true;
+    }
+
     static native void nativeProduct(String id, String title, String price);
     static native void nativeResult(int event, int status, String id, String error);
     static native void nativeOwned(String ids);   // one product id per line
 
     private static void result(int event, int status, String id, String error) {
+        if (event == EV_PURCHASE) buyingSince = 0;
         nativeResult(event, status, id == null ? "" : id, error == null ? "" : error);
         redraw();
     }
@@ -89,6 +101,7 @@ public final class Tina4Billing {
 
     public static void buy(final String id) {
         onMain(() -> {
+            if (!startBuying()) return;
             if (!ensureRegistered()) {
                 result(EV_PURCHASE, ST_UNAVAILABLE, id, "Amazon Appstore not ready");
                 return;
@@ -158,6 +171,7 @@ public final class Tina4Billing {
                         result(EV_PURCHASE, ST_PENDING, id, "");
                         break;
                     case ALREADY_PURCHASED:
+                        buyingSince = 0;
                         syncOwned();   // the owned list carries the id
                         break;
                     case INVALID_SKU:
