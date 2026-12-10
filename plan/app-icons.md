@@ -1,6 +1,6 @@
 # App icons: a full-bleed default, and every build uses the right one
 
-## Status: Done, in review (approved 2026-12-10)
+## Status: Done (approved 2026-12-10, merged 2026-12-10)
 
 ## Outcome
 Every app built with tina4pascal shows a clean icon on every platform: its

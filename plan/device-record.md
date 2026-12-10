@@ -1,6 +1,6 @@
 # Record a device's screen
 
-## Status: Done, in review (approved 2026-12-10)
+## Status: Done (approved 2026-12-10, merged 2026-12-10)
 
 ## Outcome
 `tina4pascal record <android|ios> [out.mp4] [--duration N]` saves a real video
