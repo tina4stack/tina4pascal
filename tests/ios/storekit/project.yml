@@ -22,6 +22,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tina4.tests.storehost
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon   # the brand icon, not a blank grid
   StoreBridgeTests:
     type: bundle.unit-test
     platform: iOS

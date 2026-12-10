@@ -70,7 +70,9 @@ reference app's Java + JNI + `aapt2/d8/apksigner`):
   --custom-package com.tina4.pascal` (keeps the shared Java/R package, sets the
   store id); activity referenced by FQCN.  ✅ *(verified on the emulator: a
   scaffolded project installs as its own `com.tina4.<name>` and renders its UI)*
-- **icons** from `assets/icon.png` (all mipmap densities).  ✅
+- **icons** from the project icon (`"icon"` in tina4.json, else
+  `assets/icon.png`, else the Tina4Pascal mark), at every mipmap density, or a
+  project's complete `android/res` launcher set as is.  ✅
 - **min/target SDK** from `tina4.json`.  ✅
 - **debug build** signs with `signing/debug.keystore` (falls back to the repo key). ✅
 - **UI** = `--dump-html` of the entry template, bundled as the `showcase.html`
@@ -133,8 +135,7 @@ id / version, bundling `--dump-html` as the UI.
     `"macos": {"resources": [...]}`. `RunApp` finds them there when Finder
     starts the app with the working directory `/` (`Tina4BundlePaths`).
   - **Info.plist** from `tina4.json`: `bundleId`, `title`, `versionName`,
-    `versionCode` (build number), `macIcon` (`.icns`, or a PNG converted with
-    `sips`), and `"macos": {"category": "public.app-category.…"}` (required).
+    `versionCode` (build number), the icon (see "App icons" below), and `"macos": {"category": "public.app-category.…"}` (required).
     Minimum macOS 12.0 (StoreKit 2).
   - **App Sandbox** is always on; add keys with
     `"macos": {"entitlements": ["com.apple.security.network.client"]}`.
