@@ -2045,9 +2045,9 @@ PLIST
   say "${D}xcodebuild -exportArchive → signed .pkg (Apple Distribution + Mac Installer)${Z}"
   rm -rf "$mout/export"
   mlog="$(xcodebuild -exportArchive -archivePath "$march" -exportPath "$mout/export" \
-    -exportOptionsPlist "$mout/exportOptions.plist" -allowProvisioningUpdates 2>&1)"
+    -exportOptionsPlist "$mout/exportOptions.plist" -allowProvisioningUpdates 2>&1)" || true  # set -e: report it below
   printf '%s\n' "$mlog" | grep -q "EXPORT SUCCEEDED" || {
-    printf '%s\n' "$mlog" | grep -E "error|Error" | head -5
+    printf '%s\n' "$mlog" | grep -A2 -E "error|Error" | head -8
     die "export failed (signed in to Xcode with the team? bundle id registered?)"
   }
   mpkg="$(find "$mout/export" -maxdepth 1 -name '*.pkg' | head -1)"
@@ -2092,9 +2092,9 @@ proj_publish_macos() {
     say "→ uploading with the Xcode account (no TINA4_ASC_KEY_ID set)…"
     rm -rf "$mout/upload"
     mlog="$(xcodebuild -exportArchive -archivePath "$mout/$name.xcarchive" -exportPath "$mout/upload" \
-      -exportOptionsPlist "$mout/uploadOptions.plist" -allowProvisioningUpdates 2>&1)"
+      -exportOptionsPlist "$mout/uploadOptions.plist" -allowProvisioningUpdates 2>&1)" || true  # set -e: report it below
     printf '%s\n' "$mlog" | grep -qE "Upload succeeded|EXPORT SUCCEEDED" || {
-      printf '%s\n' "$mlog" | grep -E "error|Invalid" | head -5
+      printf '%s\n' "$mlog" | grep -A2 -E "error|Invalid" | head -8
       die "upload failed (macOS platform added to the app in App Store Connect? build number already used?)"
     }
   fi
@@ -2303,9 +2303,9 @@ PLIST
     say "→ uploading with the Xcode account (no TINA4_ASC_KEY_ID set)…"
     rm -rf "$PWD/build/ios/upload"
     out="$(xcodebuild -exportArchive -archivePath "$arch" -exportPath "$PWD/build/ios/upload" \
-      -exportOptionsPlist "$PWD/build/ios/uploadOptions.plist" -allowProvisioningUpdates 2>&1)"
+      -exportOptionsPlist "$PWD/build/ios/uploadOptions.plist" -allowProvisioningUpdates 2>&1)" || true  # set -e: report it below
     printf '%s\n' "$out" | grep -qE "Upload succeeded|EXPORT SUCCEEDED" || {
-      printf '%s\n' "$out" | grep -E "error|Invalid" | head -5
+      printf '%s\n' "$out" | grep -A2 -E "error|Invalid" | head -8
       die "upload failed (signed in to Xcode? app record created in App Store Connect? build number already used?)"
     }
   fi

@@ -100,7 +100,23 @@ check "no products: StoreKit is not linked"     '[ -x "$BIN" ] && ! otool -L "$B
 ( cd "$P" && sh "$CLI" build macos >/dev/null 2>&1 )
 check "build macos (dev) does not link StoreKit" '[ -x "$P/build/macos/storedemo" ] && ! otool -L "$P/build/macos/storedemo" | grep -q StoreKit.framework'
 
-# ---- 4. optional: Xcode export to a signed .pkg (needs the Apple team) -------
+# ---- 4. a failing Xcode export says why (real xcodebuild, a team with no account)
+# Xcode's failure must reach the user with the CLI's hint, not end the script
+# silently with xcodebuild's exit code (seen: "publish macos" exit 70, no text).
+out="$(cd "$P" && TINA4_IOS_TEAM=ZZZZZZZZZZ sh "$CLI" release macos 2>&1)"; rc=$?
+check "failed export: release macos fails"        '[ $rc -ne 0 ]'
+check "failed export: release macos says why"     'printf "%s" "$out" | grep -q "export failed"'
+mkdir -p "$P/build/macos-store/storedemo.xcarchive"
+out="$(cd "$P" && TINA4_IOS_TEAM=ZZZZZZZZZZ sh "$CLI" publish macos 2>&1)"; rc=$?
+check "failed upload: publish macos fails"        '[ $rc -ne 0 ]'
+check "failed upload: publish macos says why"     'printf "%s" "$out" | grep -q "upload failed"'
+# publish ios had the same flaw
+mkdir -p "$P/build/ios/storedemo.xcarchive"
+out="$(cd "$P" && TINA4_IOS_TEAM=ZZZZZZZZZZ sh "$CLI" publish ios 2>&1)"; rc=$?
+check "failed upload: publish ios fails"          '[ $rc -ne 0 ]'
+check "failed upload: publish ios says why"       'printf "%s" "$out" | grep -q "upload failed"'
+
+# ---- 5. optional: Xcode export to a signed .pkg (needs the Apple team) -------
 if [ "${TINA4_TEST_EXPORT:-0}" = "1" ]; then
   out="$(cd "$P" && sh "$CLI" release macos 2>&1)"; rc=$?
   [ $rc -eq 0 ] || printf '%s\n' "$out" | tail -15

@@ -20,6 +20,8 @@ final class Tina4Store {
     static let shared = Tina4Store()
 
     private var products: [String: Product] = [:]
+    // ids with a purchase on its way: a second tap must not queue a second sheet
+    private var buying: Set<String> = []
     private var updates: Task<Void, Never>?
 
     private func report(_ event: Ev, _ status: St, _ id: String, _ error: String = "") {
@@ -79,6 +81,9 @@ final class Tina4Store {
     }
 
     func buy(_ id: String) async {
+        // the first buy reports the outcome; repeats while it runs do nothing
+        guard buying.insert(id).inserted else { return }
+        defer { buying.remove(id) }
         guard let product = await loaded(id) else {
             report(.purchase, .unavailable, id, "product not loaded from the App Store")
             return
