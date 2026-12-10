@@ -63,6 +63,7 @@ gets an **ADR**. Conventions and templates: [`plan/README.md`](plan/README.md).
 - [ADR-0016](plan/adr/0016-iframe-hosts-the-os-web-view.md) — `<iframe>` hosts the OS's own web view for external content; the engine still has none
 - [ADR-0017](plan/adr/0017-in-app-purchases-store-adapters.md) — in-app purchases: one portable contract, a store adapter per platform, a local ledger on desktop
 - [ADR-0018](plan/adr/0018-pinned-maven-closures-for-store-sdks.md) — store SDKs (Play, Amazon) from sha256-pinned Maven locks, AARs and manifest merge without Gradle, one store per build, linked only into apps that sell
+- [ADR-0019](plan/adr/0019-device-screen-recording.md) — `record android|ios`: device screen video over USB from a CLI-built Tina4 Record app; physical devices win over simulators
 
 ### Drift tracker — `plan/drift/`
 - [framework-gaps](plan/drift/framework-gaps.md) — standing table of claim-vs-code gaps; read before promising a capability ([how to maintain](plan/drift/README.md))
@@ -80,6 +81,7 @@ gets an **ADR**. Conventions and templates: [`plan/README.md`](plan/README.md).
 - [fixed-hit-testing-after-scroll](plan/fixed-hit-testing-after-scroll.md) — restore fixed-control taps after document scrolling
 - [ios-safe-area-env-and-footer](plan/ios-safe-area-env-and-footer.md) — expose iOS insets for safe fixed footers
 - [purchases](plan/purchases.md) — in-app purchases (App Store, Google Play, Amazon Fire) behind Tina4Purchases
+- [device-record](plan/device-record.md) — `tina4pascal record android|ios` for App Review screen recordings
 
 ## Skills
 

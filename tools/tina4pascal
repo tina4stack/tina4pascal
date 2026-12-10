@@ -266,6 +266,8 @@ cmd_doctor() {
   u="$(ios_udid)"
   [ -n "$u" ] && ok "device ${D}$u${Z}" || warn "no iOS device attached (idevice_id / devicectl)"
   { [ -x "$PMD3" ] || command -v pymobiledevice3 >/dev/null 2>&1; } && ok "pymobiledevice3 (device screenshots)" || warn "pymobiledevice3 missing → tina4pascal setup ios"
+  if [ -x "$TINA4_HOME/bin/Tina4Record.app/Contents/MacOS/tina4-ios-record" ]; then ok "Tina4 Record (record ios)"
+  else warn "Tina4 Record not built yet → tina4pascal setup ios (or the first record ios)"; fi
   say ""
   say "${B}Apple Watch (watchOS-sim)${Z}"
   if [ -x "$WATCHOS_FPC/bin/ppca64" ] && [ -f "$WATCHOS_FPC/units/aarch64-watchossim/system.ppu" ]; then
@@ -325,6 +327,8 @@ setup_ios() {
     pipx install pymobiledevice3
   fi
   PMD3="$(command -v pymobiledevice3 2>/dev/null || echo "$HOME/.local/bin/pymobiledevice3")"
+  # the screen recorder ships as source (tools/ios-record.swift) and is built here
+  ios_record_app >/dev/null && ok "Tina4 Record (record ios) ${D}$TINA4_HOME/bin/Tina4Record.app${Z}"
   ok "iOS tooling ready"
 }
 
@@ -2338,17 +2342,20 @@ cmd_deploy() {
 ios_udid() {
   [ -n "${IOS_UDID:-}" ] && { echo "$IOS_UDID"; return; }
   devices="$(xcrun devicectl list devices 2>/dev/null || true)"
-  # Prefer a connected physical device. A connected simulator can otherwise
-  # win by row order and receive the deploy while the attached phone is left
-  # unchanged.
-  id="$(printf '%s\n' "$devices" \
-        | grep -iE 'connected' | grep -iE 'physical' | grep -iE 'iphone|ipad' \
-        | grep -oE '[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}' | head -1)"
-  [ -n "$id" ] || id="$(printf '%s\n' "$devices" \
-        | grep -iE 'available|connected' | grep -iE 'iphone|ipad' \
-        | grep -oE '[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}' | head -1)"
+  # A physical device always wins: iOS work here is device-only (ADR-0005), and
+  # a booted simulator listed as "connected" must never receive a deploy, a
+  # screenshot or a recording meant for the phone. Physical UDIDs come in two
+  # shapes: 8-4-4-4-12 (older) and 8-16 (A12 and later, e.g. 00008101-0014…).
+  uid='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}'
+  for st in 'connected' 'available'; do
+    id="$(printf '%s\n' "$devices" | grep -iE "$st" | grep -iE 'physical' \
+          | grep -iE 'iphone|ipad' | grep -oE "$uid" | head -1)"
+    [ -n "$id" ] && { echo "$id"; return; }
+  done
+  id="$(idevice_id -l 2>/dev/null | head -1)"
   [ -n "$id" ] && { echo "$id"; return; }
-  idevice_id -l 2>/dev/null | head -1
+  # no physical device: a connected simulator, for the simulator-only paths
+  printf '%s\n' "$devices" | grep -iE 'connected' | grep -iE 'iphone|ipad' | grep -oE "$uid" | head -1
 }
 
 # static lib (Pascal engine) → xcodegen project → xcodebuild → install + launch
@@ -2657,6 +2664,134 @@ cmd_screenshot() {
   esac
 }
 
+# record <android|ios> [out.mp4] [--duration N]  ·  record stop
+# A real video of the device's screen (App Review asks for one from a physical
+# device). Without --duration it runs until Ctrl+C or `record stop`.
+#   ios:     CoreDevice screen-record when the device offers it; otherwise the
+#            USB screen-capture route QuickTime uses (tools/ios-record.swift,
+#            built once into $TINA4_HOME/bin). Needs the cable, and Camera
+#            permission for the app running this CLI (macOS asks once).
+#   android: adb screenrecord (the device caps one recording at 180 s).
+RECORD_PID="$TINA4_HOME/record.pid"; RECORD_STOP="$TINA4_HOME/record.stop"
+
+ios_record_app() {
+  _app="$TINA4_HOME/bin/Tina4Record.app"; _bin="$_app/Contents/MacOS/tina4-ios-record"
+  _s="$SELF/ios-record.swift"
+  if [ ! -x "$_bin" ] || [ "$_s" -nt "$_bin" ]; then
+    mkdir -p "$_app/Contents/MacOS"
+    say "${D}swiftc ios-record.swift → Tina4Record.app (one-time)${Z}" >&2
+    xcrun swiftc -O "$_s" -o "$_bin" > "$TINA4_HOME/ios-record-build.log" 2>&1 \
+      || { bad "could not build the iOS recorder — see $TINA4_HOME/ios-record-build.log"; return 1; }
+    cat > "$_app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.tina4.pascal.record</string>
+  <key>CFBundleName</key><string>Tina4 Record</string>
+  <key>CFBundleExecutable</key><string>tina4-ios-record</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSCameraUsageDescription</key><string>Tina4 Record saves the screen of an iPhone or iPad connected by USB (tina4pascal record ios). macOS treats that screen as a camera.</string>
+</dict></plist>
+PLIST
+    codesign --force --sign - "$_app" >/dev/null 2>&1 || true
+  fi
+  printf '%s\n' "$_app"
+}
+
+# wait for a recorder process; on the stop file, ask it to finish ($2: how)
+record_wait() {
+  _p="$1"; _how="$2"; _asked=0; _t=0
+  while kill -0 "$_p" 2>/dev/null; do
+    if [ "$_asked" -eq 0 ] && [ -f "$RECORD_STOP" ]; then
+      _asked=1
+      case "$_how" in
+        signal)  kill -INT "$_p" 2>/dev/null ;;
+        android) adb shell pkill -INT screenrecord >/dev/null 2>&1 ;;
+        helper)  ;;                       # the helper watches the stop file itself
+      esac
+    fi
+    # a recorder that ignores SIGINT gets SIGTERM after 10 s
+    if [ "$_asked" -eq 1 ]; then _t=$((_t + 1)); [ "$_t" -eq 40 ] && kill -TERM "$_p" 2>/dev/null; fi
+    sleep 0.25
+  done
+  wait "$_p"
+}
+
+record_stop() {
+  _p="$(cat "$RECORD_PID" 2>/dev/null | awk '{print $1}')"
+  if [ -z "$_p" ] || ! kill -0 "$_p" 2>/dev/null; then rm -f "$RECORD_PID"; die "no recording is running"; fi
+  : > "$RECORD_STOP"
+  _i=0; while kill -0 "$_p" 2>/dev/null && [ "$_i" -lt 240 ]; do sleep 0.25; _i=$((_i + 1)); done
+  kill -0 "$_p" 2>/dev/null && die "the recording did not stop (pid $_p)"
+  ok "recording stopped"
+}
+
+cmd_record() {
+  case "${1:-}" in
+    stop) record_stop; return ;;
+    android|ios) plat="$1"; shift ;;
+    *) die "usage: tina4pascal record <android|ios> [out.mp4] [--duration N]   ·   tina4pascal record stop" ;;
+  esac
+  out=""; dur=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --duration) dur="${2:-}"; shift 2 2>/dev/null || shift ;;
+      --duration=*) dur="${1#*=}"; shift ;;
+      *) out="$1"; shift ;;
+    esac
+  done
+  [ -z "$dur" ] || [ "$dur" -gt 0 ] 2>/dev/null || die "--duration needs whole seconds (got '$dur')"
+  [ -n "$out" ] || out="$ROOT/build/$plat.mp4"
+  case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
+  mkdir -p "$(dirname "$out")" "$TINA4_HOME"; rm -f "$out"
+
+  _old="$(cat "$RECORD_PID" 2>/dev/null | awk '{print $1}')"
+  [ -n "$_old" ] && kill -0 "$_old" 2>/dev/null && die "a recording is already running — stop it with: tina4pascal record stop"
+  rm -f "$RECORD_STOP"; echo "$$ $plat" > "$RECORD_PID"
+  trap 'rm -f "$RECORD_PID" "$RECORD_STOP"' EXIT
+  trap ': > "$RECORD_STOP"' INT TERM          # Ctrl+C finishes and saves the file
+
+  case "$plat" in
+    ios)
+      udid="$(ios_udid)"
+      if [ -z "${TINA4_RECORD_DEVICE:-}" ] && [ -n "$udid" ] && xcrun devicectl device info details \
+           --device "$udid" 2>/dev/null | grep -q 'feature.screenrecording'; then
+        say "→ recording $udid (CoreDevice)${dur:+ for $dur s}…"
+        xcrun devicectl device capture screen-record --device "$udid" --destination "$out" \
+          ${dur:+--duration "$dur"} > "$TINA4_HOME/record.log" 2>&1 &
+        record_wait $! signal || true
+      else
+        app="$(ios_record_app)" || exit 1
+        st="$TINA4_HOME/record.status"; rlog="$TINA4_HOME/record.out"; rerr="$TINA4_HOME/record.err"
+        rm -f "$st"; : > "$rlog"; : > "$rerr"
+        # through `open`, so macOS sees Tina4 Record (not this shell) asking for Camera
+        open -n -W -g --stdout "$rlog" --stderr "$rerr" "$app" --args --out "$out" \
+          --stop-file "$RECORD_STOP" --status "$st" ${dur:+--duration "$dur"} \
+          ${TINA4_RECORD_DEVICE:+--device "$TINA4_RECORD_DEVICE"} &
+        record_wait $! helper || true
+        cat "$rlog"; cat "$rerr" >&2
+        rc="$(cat "$st" 2>/dev/null || echo 4)"
+        [ "$rc" -eq 0 ] || { rm -f "$out"; exit "$rc"; }
+      fi ;;
+    android)
+      adb_have_device || die "no Android device or emulator attached (adb devices)"
+      tl="${dur:-180}"
+      [ "$tl" -le 180 ] || { warn "Android caps a recording at 180 s"; tl=180; }
+      rem=/sdcard/tina4-record.mp4
+      adb shell rm -f "$rem" >/dev/null 2>&1 || die "adb could not reach the device${ANDROID_SERIAL:+ $ANDROID_SERIAL}"
+      say "→ recording Android screen for up to $tl s…"
+      adb shell screenrecord --time-limit "$tl" "$rem" &
+      record_wait $! android || true
+      sleep 1                                  # let the device close the mp4
+      adb pull "$rem" "$out" >/dev/null 2>&1 || { rm -f "$out"; die "could not fetch the recording from the device"; }
+      adb shell rm -f "$rem" >/dev/null 2>&1 || true ;;
+  esac
+  [ -s "$out" ] || { rm -f "$out"; die "recording failed — no video was saved"; }
+  ok "recording → $out"
+}
+
 # on-device log tail: logcat [android|ios] [-f|N]
 cmd_logs() {
   plat="${1:-android}"; shift 2>/dev/null || true
@@ -2844,6 +2979,9 @@ ${B}debug loop${Z}
 
 ${B}drive the app${Z}  (the device-automation the IDE builds on)
   screenshot <target> [out.png]   grab the app screen  (android · ios · macos)
+  record <android|ios> [out.mp4] [--duration N]
+                                  video of the device screen (until Ctrl+C or
+                                  `record stop`); ios needs the USB cable
   ios-tunnel [start|status|stop]  manage the iOS RemoteXPC tunnel (sudo if needed;
                                   `setup ios --tunnel-nopasswd` for zero prompts)
                                   (auto-started by screenshot/logs ios)
@@ -2893,6 +3031,7 @@ case "$cmd" in
   debug)      if is_project; then debug_native "$@"; else cmd_debug "$@"; fi ;;
   script)     if is_project; then script_project "$@"; else die "script: run inside a project dir"; fi ;;
   screenshot) cmd_screenshot "$@" ;;
+  record)     cmd_record "$@" ;;
   emulator)   cmd_emulator "$@" ;;
   ios-tunnel) cmd_ios_tunnel "$@" ;;
   tap)        cmd_tap "$@" ;;

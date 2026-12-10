@@ -151,6 +151,22 @@ id / version, bundling `--dump-html` as the UI.
   the app's App Store Connect record first; one record with both platforms
   shares its in-app purchases (universal purchase).
 
+## Screen recordings for review (`record`)
+App Review may ask for a screen recording from a physical device.
+
+```sh
+tina4pascal record ios review.mp4               # until Ctrl+C or: tina4pascal record stop
+tina4pascal record android review.mp4 --duration 60
+```
+
+- **iOS** needs the phone on a USB cable, unlocked and trusted. Devices that
+  offer CoreDevice screen recording use it; others go through
+  `Tina4Record.app` (built by `setup ios`), which macOS asks Camera access
+  for once: a USB device's screen counts as a camera.
+- **Android** uses the device's `screenrecord` (180 s per recording).
+- A still screen keeps its full length in the video; sound is not recorded.
+- See ADR-0019.
+
 ## What a user must supply for the stores (checklist)
 - **Play**: a Google Play Developer account; a **release keystore** (`tina4pascal
   keygen`, kept in `~/.tina4/keystores`); a Play **service-account JSON** for
