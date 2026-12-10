@@ -1242,6 +1242,20 @@ proj_storekit() {
   ok "StoreKit configuration → $_o"
 }
 
+# encryption_answer — reads tina4.json "usesNonExemptEncryption" into ENC:
+# "true" / "false" (the developer's own export-compliance answer) or "" when
+# not set. The CLI never guesses it: unset means no Info.plist key, so App
+# Store Connect asks. Any other value stops the build.
+encryption_answer() {
+  ENC=""; _f="$PWD/tina4.json"; [ -f "$_f" ] || return 0
+  ENC="$(sed 's://.*$::' "$_f" | grep -oE '"usesNonExemptEncryption"[[:space:]]*:[[:space:]]*[^,}[:space:]]+' \
+    | head -1 | sed -E 's/.*:[[:space:]]*//')"
+  case "$ENC" in
+    ""|true|false) ;;
+    *) die "tina4.json usesNonExemptEncryption must be true or false (got $ENC)" ;;
+  esac
+}
+
 proj_ios_stage() {
   command -v xcodebuild >/dev/null 2>&1 || die "Xcode required — tina4pascal setup ios"
   command -v xcodegen  >/dev/null 2>&1 || die "xcodegen required — tina4pascal setup ios"
@@ -1251,6 +1265,7 @@ proj_ios_stage() {
   ibundle="$(jget bundleId "$(bundle_id_for "$iname")")"
   iteam="$(ios_team)"    # env wins, else tina4.json ios.team (see ios_team)
   ivname="$(jget versionName 1.0)"; ivcode="$(jget_num versionCode 1)"
+  encryption_answer      # ENC: the export-compliance answer, checked before any build
   # tina4.json "ios":{"devices":"iphone"|"universal"} — default iPhone only
   case "$(jget devices iphone)" in
     universal|ipad|iphone,ipad) ifamily="1,2" ;;
@@ -1346,6 +1361,9 @@ PYEOF
     plutil -replace CFBundleName -string "$ititle" "$ihost/app/Info.plist" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $ivname" "$ihost/app/Info.plist" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $ivcode" "$ihost/app/Info.plist" 2>/dev/null || true
+    # export compliance: declared only when the developer answered it
+    plutil -remove ITSAppUsesNonExemptEncryption "$ihost/app/Info.plist" 2>/dev/null || true
+    [ -n "$ENC" ] && plutil -insert ITSAppUsesNonExemptEncryption -bool "$ENC" "$ihost/app/Info.plist"
     # iPad: App Store validation rejects a universal app that doesn't list all
     # four orientations for iPad (multitasking). iPhone keeps its portrait list.
     if [ "$ifamily" = "1,2" ]; then
@@ -1967,6 +1985,9 @@ proj_macos_release() {
   mcat="$(jget category "")"
   [ -n "$mcat" ] || die "set \"macos\": {\"category\": \"public.app-category.…\"} in tina4.json (the Mac App Store needs a category)"
   mvname="$(jget versionName 1.0)"; mvcode="$(jget_num versionCode 1)"
+  encryption_answer      # ENC: the export-compliance answer, checked before any build
+  mencrkey=""
+  [ -n "$ENC" ] && mencrkey="<key>ITSAppUsesNonExemptEncryption</key><$ENC/>"
   msign="${TINA4_MACOS_SIGN:-xcode}"
   msub="macos-store"; mout="$PWD/build/$msub"; mkdir -p "$mout"
   mextra=""
@@ -2027,7 +2048,7 @@ proj_macos_release() {
   <key>LSApplicationCategoryType</key><string>$(mxml "$mcat")</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>ITSAppUsesNonExemptEncryption</key><false/>
+  $mencrkey
   $miconkey
 </dict></plist>
 PLIST

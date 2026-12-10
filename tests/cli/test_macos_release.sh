@@ -27,6 +27,7 @@ cat > "$P/tina4.json" <<'JSON'
   "main": "main.pas",
   "versionName": "2.3.4",
   "versionCode": 7,
+  "usesNonExemptEncryption": false,
   "macIcon": "branding/icon.icns",
   "macos": {
     "category": "public.app-category.puzzle-games",
@@ -73,7 +74,7 @@ check "display name from title"             '[ "$(plist "$INFO" CFBundleDisplayN
 check "category from macos.category"        '[ "$(plist "$INFO" LSApplicationCategoryType)" = "public.app-category.puzzle-games" ]'
 check "minimum macOS 12 (StoreKit 2)"       '[ "$(plist "$INFO" LSMinimumSystemVersion)" = "12.0" ]'
 check "app icon from macIcon"               '[ "$(plist "$INFO" CFBundleIconFile)" = "AppIcon" ] && [ -f "$RES/AppIcon.icns" ]'
-check "no export-encryption prompt"         '[ "$(plist "$INFO" ITSAppUsesNonExemptEncryption)" = "false" ]'
+check "encryption answer false is declared"  '[ "$(plist "$INFO" ITSAppUsesNonExemptEncryption)" = "false" ]'
 check "the page is bundled"                 '[ -f "$RES/app.html" ]'
 check "assets/ is bundled"                  '[ -f "$RES/assets/dot.svg" ]'
 check "macos.resources entries are bundled" '[ -f "$RES/branding/extra.txt" ]'
@@ -83,6 +84,19 @@ check "carries the Swift StoreKit bridge"   'strings "$BIN" | grep -q "product n
 ents="$(codesign -d --entitlements :- "$APP" 2>/dev/null)"
 check "App Sandbox entitlement"             'printf "%s" "$ents" | grep -q "com.apple.security.app-sandbox"'
 check "the bundle's signature verifies"     'codesign --verify --deep --strict "$APP" 2>/dev/null'
+
+# ---- 1b. the encryption key follows the developer's answer, never a guess -----
+sed -i '' 's/"usesNonExemptEncryption": false/"usesNonExemptEncryption": true/' "$P/tina4.json"
+out="$(cd "$P" && TINA4_MACOS_SIGN=adhoc sh "$CLI" release macos 2>&1)"; rc=$?
+[ $rc -eq 0 ] || printf '%s\n' "$out" | tail -15
+check "encryption answer true is declared"   '[ $rc -eq 0 ] && [ "$(plist "$INFO" ITSAppUsesNonExemptEncryption)" = "true" ]'
+sed -i '' 's/"usesNonExemptEncryption": true/"usesNonExemptEncryption": "yes"/' "$P/tina4.json"
+out="$(cd "$P" && TINA4_MACOS_SIGN=adhoc sh "$CLI" release macos 2>&1)"; rc=$?
+check "a non-boolean answer is refused"      '[ $rc -ne 0 ] && printf "%s" "$out" | grep -q "usesNonExemptEncryption must be true or false"'
+sed -i '' '/"usesNonExemptEncryption"/d' "$P/tina4.json"
+out="$(cd "$P" && TINA4_MACOS_SIGN=adhoc sh "$CLI" release macos 2>&1)"; rc=$?
+[ $rc -eq 0 ] || printf '%s\n' "$out" | tail -15
+check "no answer: no encryption key (App Store Connect asks)" '[ $rc -eq 0 ] && [ -f "$INFO" ] && ! /usr/libexec/PlistBuddy -c "Print :ITSAppUsesNonExemptEncryption" "$INFO" >/dev/null 2>&1'
 
 # ---- 2. Finder launch: cwd "/", the page comes from Contents/Resources -------
 rm -f "$dump"

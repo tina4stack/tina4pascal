@@ -109,6 +109,15 @@ id / version, bundling `--dump-html` as the UI.
   iPhone + iPad (TARGETED_DEVICE_FAMILY `1,2`, and the four iPad orientations
   App Store validation requires); the default `"iphone"` builds iPhone-only.
   Use `@media (orientation: landscape)` / `min-width` to lay out the iPad.  ✅
+- **Export compliance** — `tina4.json` `"usesNonExemptEncryption": false`
+  (or `true`) is your own answer to App Store Connect's encryption question.
+  `build ios` / `release ios` write it into the app's Info.plist as
+  `ITSAppUsesNonExemptEncryption`, so uploads stop showing "Missing
+  Compliance". Leave it out and the key is left out: App Store Connect asks
+  for each build. `false` fits an app whose only encryption is Apple's own
+  (HTTPS through the OS); `true` means you also need Apple's export
+  documentation. The CLI never guesses; any other value stops the build.
+  See ADR-0020.  ✅
 - `tina4pascal release ios` → `xcodebuild archive` → `-exportArchive`
   (app-store-connect, `-allowProvisioningUpdates` so Xcode creates the
   distribution cert + profile on first run) → signed **IPA**. Needs an Apple
@@ -136,7 +145,8 @@ id / version, bundling `--dump-html` as the UI.
     starts the app with the working directory `/` (`Tina4BundlePaths`).
   - **Info.plist** from `tina4.json`: `bundleId`, `title`, `versionName`,
     `versionCode` (build number), the icon (see "App icons" below), and `"macos": {"category": "public.app-category.…"}` (required).
-    Minimum macOS 12.0 (StoreKit 2).
+    Minimum macOS 12.0 (StoreKit 2). `ITSAppUsesNonExemptEncryption` comes
+    from `"usesNonExemptEncryption"` exactly as on iOS (left out when unset).
   - **App Sandbox** is always on; add keys with
     `"macos": {"entitlements": ["com.apple.security.network.client"]}`.
   - **Signing**: the bundle goes into an `.xcarchive` that
