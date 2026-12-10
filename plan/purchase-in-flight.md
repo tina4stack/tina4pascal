@@ -1,6 +1,6 @@
 # One purchase at a time
 
-## Status: In progress (approved 2026-12-10)
+## Status: Done (approved 2026-12-10, merged 2026-12-10)
 
 ## Outcome
 Tapping "buy" again while a purchase is already open never starts a second
@@ -25,8 +25,9 @@ Cause, from the code:
 - [x] Play + Amazon `Tina4Billing.java`: one purchase at a time (Amazon's
       results do not always carry the id), cleared by any purchase result and
       Amazon's ALREADY_PURCHASED, with a 60 s safety if no result comes.
-- [ ] Knight's Tour `KnightUnlock.pas`: on tap, show "Opening the App
-      Store…" until the result arrives; ignore taps while it shows.
+- [x] Knight's Tour `KnightUnlock.pas`: on tap, show "Connecting to the
+      store…" until the result arrives; ignore taps while it shows (60 s
+      safety). knights-move 59379d4, shipped in iOS build 5 and 6.
 
 ## Tests (real store, no doubles)
 - [x] `tests/ios/storekit`: three `buy` calls at once on a real `SKTestSession`
