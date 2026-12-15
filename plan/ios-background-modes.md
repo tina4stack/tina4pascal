@@ -1,6 +1,6 @@
 # iOS background modes only when the project asks
 
-## Status: Built 2026-12-15, PR open (awaiting review)
+## Status: Done (approved 2026-12-15, merged 2026-12-15 as 57074bc)
 
 Decision: ADR-0021.
 
@@ -43,7 +43,7 @@ Rejected under Guideline 2.5.4, twice:
       document it.
 - [x] Docs: TOOLING-DISTRIBUTION.md (iOS section) and the capture /
       location docs: name the setting each feature needs.
-- [ ] Knight's Tour: no setting needed. Bump `versionCode` to 7, build,
+- [x] Knight's Tour: no setting needed. Bump `versionCode` to 7, build,
       upload, resubmit with a reply to App Review.
 
 ## Not changed
@@ -66,9 +66,9 @@ Rejected under Guideline 2.5.4, twice:
 - [x] Full suites at HEAD, zero skips.
 
 ## Release (Knight's Tour)
-- [ ] Build 7 from tina4pascal main after merge; check its Info.plist has
+- [x] Build 7 from tina4pascal main after merge; check its Info.plist has
       no `UIBackgroundModes` and `ITSAppUsesNonExemptEncryption = false`.
-- [ ] Upload (`publish ios`), attach build 7 to iOS 1.0.0, reply to App
+- [x] Upload (`publish ios`), attach build 7 to iOS 1.0.0, reply to App
       Review: "Removed the audio and location background modes; the app
       uses neither." You press Resubmit.
 
@@ -90,4 +90,11 @@ Rejected under Guideline 2.5.4, twice:
   12/0, StoreKit iOS 7/0 and macOS 7/0, android billing 46/0.
 
 ## Commits
-- 12f29d4 iOS: background modes only when tina4.json asks
+- 12f29d4 iOS: background modes only when tina4.json asks (PR #58, merged 57074bc)
+
+## Release
+- Knight's Tour 1.0.0 (7), knights-move c8523e0: the uploaded IPA has
+  CFBundleVersion 7, ITSAppUsesNonExemptEncryption false and no
+  UIBackgroundModes. Processed with no compliance question; attached to iOS
+  1.0.0 with a 2.5.4 note in the review notes. The developer pressed Update
+  Review and sent the reply on 2026-12-15: Waiting for Review.
