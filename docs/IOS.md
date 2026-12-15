@@ -169,6 +169,8 @@ shell declares and requests.
 |---|---|---|
 | **Camera** (`<camera>`) | `NSCameraUsageDescription` in `Info.plist` (present). Capture via `UIImagePickerController` prompts for access on first use. | Capturing via the camera **app** (`ACTION_IMAGE_CAPTURE` through a chooser) needs **no** declared permission. Only declare `android.permission.CAMERA` if you open the camera *in‑process*; declaring it then forces a runtime `requestPermissions` on API 23+. |
 | **File / media pick** (`<input type=file>`) | `UIDocumentPickerViewController` — no permission needed (user picks the file). | Storage Access Framework (`ACTION_GET_CONTENT`) — no permission needed. |
+| **Background location** (`Tina4LocationStartBackground`) | `"ios": {"backgroundModes": ["location"]}` in `tina4.json` adds the `location` mode; without it the call answers `unavailable`. `NSLocationAlwaysAndWhenInUseUsageDescription` is present. | foreground service; see the location plan. |
+| **Background capture** (mic/camera while backgrounded) | `"ios": {"backgroundModes": ["audio"]}`; without it capture stops when the app leaves the screen. | foreground service. |
 | **Photo library save** | add `NSPhotoLibraryAddUsageDescription` if you later save the shot to the library. | scoped storage / `MediaStore` — no legacy `WRITE_EXTERNAL_STORAGE` on API 29+. |
 
 Rule of thumb: prefer the **system picker / capture UI** (out‑of‑process) over
@@ -176,6 +178,10 @@ in‑process hardware access — it needs no runtime permission and is what both
 shells do today. When the CLI scaffolds a new capability it should add the iOS
 usage string and, only if in‑process, the Android `<uses-permission>` + a
 runtime request.
+
+Only declare a background mode for a feature App Review can see working:
+an unused one is a Guideline 2.5.4 rejection. Every `tina4.json` switch is
+listed in [TOOLING-DISTRIBUTION.md](TOOLING-DISTRIBUTION.md#tina4json-every-setting-that-changes-a-store-build).
 
 ## Shipping additional libraries
 

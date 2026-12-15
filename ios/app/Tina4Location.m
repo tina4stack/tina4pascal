@@ -94,7 +94,21 @@ void tina4_ios_location_start(void) {
     });
 }
 
+// 1 when the app's Info.plist declares the "location" background mode.
+// Setting allowsBackgroundLocationUpdates without it raises an exception, and
+// the mode is declared only when tina4.json lists it (ADR-0021).
+int tina4_ios_location_background_allowed(void) {
+    NSArray *modes = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"UIBackgroundModes"];
+    return [modes isKindOfClass:[NSArray class]] && [modes containsObject:@"location"] ? 1 : 0;
+}
+
 void tina4_ios_location_start_background(void) {
+    if (!tina4_ios_location_background_allowed()) {
+        tina4_location_result(5, 0, 0, 0, 0, 0, 0,
+            "background location not enabled: add \"location\" to ios.backgroundModes in tina4.json");
+        Tina4LocationNotifyView();
+        return;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         Tina4LocationDelegate *delegate = Tina4LocationGet();
         delegate.requesting = YES;
