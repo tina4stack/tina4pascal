@@ -88,3 +88,6 @@ Rejected under Guideline 2.5.4, twice:
 - Full suites at HEAD, zero failures, zero skips: `tina4pascal test` 39/39,
   compliance 225/0, raster 11/0, icons 33/0, macos release 33/0, ios build
   12/0, StoreKit iOS 7/0 and macOS 7/0, android billing 46/0.
+
+## Commits
+- 12f29d4 iOS: background modes only when tina4.json asks
