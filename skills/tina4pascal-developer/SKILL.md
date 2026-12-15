@@ -173,6 +173,13 @@ src/AppLogic.pas  # your state + actions, as a portable UNIT
 tina4.json        # { name, bundleId, main, appUnits: ["AppLogic"] }
 ```
 
+Store builds read more switches from `tina4.json` (version, icons, team,
+`usesNonExemptEncryption`, `ios.backgroundModes`, `macos.category`,
+`store.products`, …). They are all in one table in
+`docs/TOOLING-DISTRIBUTION.md` ("tina4.json: every setting that changes a store
+build"), with the App Review rejections they prevent. Declare only what the app
+uses: an unused iOS background mode is a Guideline 2.5.4 rejection.
+
 Two rules make one project build for all six targets:
 
 1. **The host must be `Tina4App.RunApp`, not a hand-rolled shell loop.** RunApp

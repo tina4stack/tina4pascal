@@ -38,9 +38,8 @@
   <string>Use your location while the app is in the foreground.</string>
   <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
   <string>Allow location access to continue updates while the app is in the background.</string>
-  <!-- E4 audio keeps mic/camera capture alive while backgrounded / screen-locked;
-       location keeps background location updates flowing. -->
-  <key>UIBackgroundModes</key>
-  <array><string>audio</string><string>location</string></array>
+  <!-- no UIBackgroundModes here: App Review rejects modes an app does not use
+       (Guideline 2.5.4). A project lists the ones it needs in tina4.json
+       "ios": {"backgroundModes": ["audio", "location"]} (ADR-0021). -->
 </dict>
 </plist>

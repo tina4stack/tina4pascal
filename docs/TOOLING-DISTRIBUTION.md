@@ -118,6 +118,18 @@ id / version, bundling `--dump-html` as the UI.
   (HTTPS through the OS); `true` means you also need Apple's export
   documentation. The CLI never guesses; any other value stops the build.
   See ADR-0020.  ✅
+- **Background modes** — none by default. App Review rejects a mode the app
+  does not visibly use (Guideline 2.5.4: Knight's Tour build 6 was rejected
+  for the old template's `audio` and `location`). List what you need:
+  `"ios": {"backgroundModes": ["audio", "location"]}`.
+  - `location`: needed by `Tina4LocationStartBackground`. Without it the
+    call answers `unavailable` and tells the page which setting to add
+    (iOS would otherwise stop the app with an exception).
+  - `audio`: keeps microphone/camera capture running while the app is in
+    the background or the screen is locked. Without it, capture stops when
+    the app leaves the screen.
+  - Anything else stops the build. Add a mode only for a feature App Review
+    can see working, and say how to see it in the review notes. ADR-0021.  ✅
 - `tina4pascal release ios` → `xcodebuild archive` → `-exportArchive`
   (app-store-connect, `-allowProvisioningUpdates` so Xcode creates the
   distribution cert + profile on first run) → signed **IPA**. Needs an Apple
@@ -177,6 +189,52 @@ tina4pascal record android review.mp4 --duration 60
 - **Android** uses the device's `screenrecord` (180 s per recording).
 - A still screen keeps its full length in the video; sound is not recorded.
 - See ADR-0019.
+
+## tina4.json: every setting that changes a store build
+
+One place for the switches. Each row is read by the CLI at build time and
+written into the built app; nothing here is guessed. "Where" is the key's
+place in `tina4.json`.
+
+| Where | Values (default) | Platforms | What it does |
+|---|---|---|---|
+| `name` | text (folder name) | all | Binary and archive name; the default bundle id comes from it. |
+| `title` | text (`name`) | all | The name under the icon: `CFBundleDisplayName` / app label, Mac `.app` name. |
+| `bundleId` | reverse DNS (`com.tina4.<name>`) | all | Bundle id / application id. Must match the App Store Connect / Play record. |
+| `main` | file (`main.pas`) | all | The program that calls `RunApp`. |
+| `appUnits` | list of unit names (none) | all | Units compiled into the phone engine; their actions exist on device. |
+| `versionName` | text (`1.0`) | all | Marketing version: `CFBundleShortVersionString` / `versionName`. |
+| `versionCode` | number (`1`) | all | Build number: `CFBundleVersion` / `versionCode`. Every upload needs a new one. Top level or inside `"android"`. |
+| `icon` | png path (`assets/icon.png`, else the Tina4 icon) | iOS, Android | App icon source. |
+| `macIcon` | `.icns` or png (`assets/icon.icns`, else `icon`) | macOS | Mac app icon. |
+| `usesNonExemptEncryption` | `true` / `false` (not set) | iOS, macOS | `ITSAppUsesNonExemptEncryption`. Your legal export answer; not set means App Store Connect asks for every build. ADR-0020. |
+| `ios.team` | Apple Team ID (not set; `TINA4_IOS_TEAM` wins) | iOS, macOS | Signing team for `deploy`/`release`/`publish`. |
+| `ios.devices` | `iphone` / `universal` (`iphone`) | iOS | `universal` adds iPad (family `1,2`) and the four iPad orientations. |
+| `ios.backgroundModes` | list of `audio`, `location` (none) | iOS | `UIBackgroundModes`. Only what a visible feature uses (Guideline 2.5.4). ADR-0021. |
+| `macos.category` | `public.app-category.…` (none: `release macos` stops) | macOS | `LSApplicationCategoryType`; the Mac App Store requires it. |
+| `macos.resources` | list of paths (none) | macOS | Extra files copied into `Contents/Resources`. |
+| `macos.entitlements` | list of entitlement keys (sandbox only) | macOS | Added to the App Sandbox entitlements. |
+| `store.products` | list of `{id, type, title, price}` (none) | all | In-app purchases. None: no StoreKit / billing code is linked. ADR-0017. |
+| `androidStore` | `play` / `amazon` (`play`; `TINA4_ANDROID_STORE` wins) | Android | Which store SDK a selling app links. ADR-0018. |
+| `amazonKey` | pem path (`android/AppstoreAuthenticationKey.pem`) | Android (amazon) | Amazon Appstore authentication key. |
+| `androidMinSdk` / `androidTargetSdk` | numbers (`21` / `34`) | Android | `minSdkVersion` / `targetSdkVersion`; a store SDK may raise the minimum. |
+
+Always in an iOS app (not switches): the camera, microphone and location
+permission texts. The runtime links those APIs into every app, and App Store
+Connect rejects an upload whose binary uses them without the text.
+
+## App Review: what has been rejected, and how to avoid it
+
+| When | Guideline | Cause | Avoid it |
+|---|---|---|---|
+| Knight's Tour 1.0.0, 9 Dec 2026 | 2.1 Information needed | Apple asked for a physical-device recording, starting from the app launch, plus answers about the purchase. | Record with `tina4pascal record ios` from the Home Screen; answer every numbered question in the reply and in the review notes. |
+| Knight's Tour 1.0.0 (6), 10 Dec 2026 | 2.5.4 Software requirements | The template declared background `audio` and `location` for every app. | Declare only `ios.backgroundModes` a reviewer can see in use (ADR-0021). |
+| Every upload until 10 Dec 2026 | Export compliance | No `ITSAppUsesNonExemptEncryption` key: "Missing Compliance". | Set `usesNonExemptEncryption` (ADR-0020). |
+
+Before uploading, look at what the built app declares:
+`plutil -p "<app>/Info.plist"` (iOS: `build/ios/dd/Build/Products/*/Tina4Pascal.app`;
+Mac: `build/macos-store/<title>.app/Contents`). Every background mode,
+permission and capability in it must be one the app uses.
 
 ## What a user must supply for the stores (checklist)
 - **Play**: a Google Play Developer account; a **release keystore** (`tina4pascal

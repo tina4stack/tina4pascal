@@ -1266,6 +1266,11 @@ proj_ios_stage() {
   iteam="$(ios_team)"    # env wins, else tina4.json ios.team (see ios_team)
   ivname="$(jget versionName 1.0)"; ivcode="$(jget_num versionCode 1)"
   encryption_answer      # ENC: the export-compliance answer, checked before any build
+  # tina4.json "ios":{"backgroundModes":[...]}: declared only when listed (ADR-0021)
+  ibgmodes="$(jget_nested_list backgroundModes | tr '\n' ' ')"
+  for m in $ibgmodes; do
+    case "$m" in audio|location) ;; *) die "ios.backgroundModes: unknown mode $m (use \"audio\" and/or \"location\")" ;; esac
+  done
   # tina4.json "ios":{"devices":"iphone"|"universal"} — default iPhone only
   case "$(jget devices iphone)" in
     universal|ipad|iphone,ipad) ifamily="1,2" ;;
@@ -1364,6 +1369,12 @@ PYEOF
     # export compliance: declared only when the developer answered it
     plutil -remove ITSAppUsesNonExemptEncryption "$ihost/app/Info.plist" 2>/dev/null || true
     [ -n "$ENC" ] && plutil -insert ITSAppUsesNonExemptEncryption -bool "$ENC" "$ihost/app/Info.plist"
+    # background modes: exactly the project's list, none when it lists none
+    plutil -remove UIBackgroundModes "$ihost/app/Info.plist" 2>/dev/null || true
+    if [ -n "$ibgmodes" ]; then
+      plutil -insert UIBackgroundModes -array "$ihost/app/Info.plist"
+      for m in $ibgmodes; do plutil -insert UIBackgroundModes -string "$m" -append "$ihost/app/Info.plist"; done
+    fi
     # iPad: App Store validation rejects a universal app that doesn't list all
     # four orientations for iPad (multitasking). iPhone keeps its portrait list.
     if [ "$ifamily" = "1,2" ]; then
