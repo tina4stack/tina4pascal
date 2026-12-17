@@ -1,6 +1,6 @@
 # ADR-0022: `release check` audits the built artifact and gates `publish`
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-17)
 - **Date:** 2026-12-17
 
 ## Context

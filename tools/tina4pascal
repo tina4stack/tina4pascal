@@ -173,7 +173,11 @@ xcode_problems() {
       [ -d /Applications/Xcode.app ] && printf '%s\n' "xcode-select points at the Command Line Tools, not Xcode (no iOS SDK) → sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" ;;
     *Xcode*.app*)
       xcodebuild -license check >/dev/null 2>&1 \
-        || printf '%s\n' "Xcode licence not accepted (assembler/linker calls exit 69) → sudo xcodebuild -license accept && xcodebuild -runFirstLaunch" ;;
+        || printf '%s\n' "Xcode licence not accepted (assembler/linker calls exit 69) → sudo xcodebuild -license accept && xcodebuild -runFirstLaunch"
+      # after an Xcode update its first-launch setup must run once; until then
+      # simctl and devicectl wait for it and never answer
+      xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1 \
+        || printf '%s\n' "Xcode's first-launch setup has not run (after an Xcode update; simctl and devicectl hang until it does) → open Xcode once, or: sudo xcodebuild -runFirstLaunch" ;;
   esac
   return 0
 }
@@ -185,6 +189,16 @@ ok()   { printf '%s✓%s %s\n' "$G" "$Z" "$*"; }
 warn() { printf '%s!%s %s\n' "$Y" "$Z" "$*"; }
 bad()  { printf '%s✗%s %s\n' "$R" "$Z" "$*"; }
 die()  { bad "$*"; exit 1; }
+# with_timeout <seconds> <cmd…> — run a probe that can hang (CoreSimulator, a
+# device service), stopping it after <seconds>; its status, or 143 when stopped
+with_timeout() {
+  _wt="$1"; shift
+  "$@" & _wp=$!
+  ( sleep "$_wt"; kill "$_wp" 2>/dev/null ) >/dev/null 2>&1 & _ww=$!
+  _wr=0; wait "$_wp" || _wr=$?
+  kill "$_ww" 2>/dev/null || true
+  return "$_wr"
+}
 
 # ---- target compiler flags ---------------------------------------------------
 # echoes the FPC flags for a target name, or nothing if unknown
@@ -221,6 +235,76 @@ WATCHOS_FPC="${TINA4_WATCHOS_FPC:-$HOME/fpc-watchos}"
 need_fpc() { [ -x "$FPC" ] || die "FPC not found at $FPC — run: tina4pascal setup fpc (builds FPC + the Android/iOS crosses, one-time)"; }
 
 # ---- doctor ------------------------------------------------------------------
+# xcode_failed <xcodebuild output> <what failed> — Xcode's own error lines and the
+# likely fix, then stop. Used for every archive and export (iOS and Mac).
+xcode_failed() {
+  printf '%s\n' "$1" | grep -A1 -E '^(error|❌)|: error:' | grep -v '^--$' | head -12 | sed 's/^/  /' >&2
+  case "$1" in
+    *"No Accounts"*|*"No Account for Team"*|*DVTDeveloperAccountCredentialsError*)
+      die "$2: Xcode has no usable account for the team. Open Xcode → Settings → Accounts and sign in again (an account that is listed can still have lost its sign-in)" ;;
+    *"No profiles for"*|*"No signing certificate"*)
+      die "$2: no App Store signing for this bundle id. Sign in to Xcode with the team, and check the bundle id is registered in App Store Connect" ;;
+    *) die "$2 (Xcode's errors above)" ;;
+  esac
+}
+
+# asc_probe <key.p8> — HTTP status of one App Store Connect API request signed
+# with the key (ES256 JWT). 200: the key works.
+asc_probe() {
+  _b64u() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+  openssl pkey -in "$1" -noout -text 2>/dev/null | grep -q 'prime256v1' || { printf 'unsigned'; return 0; }
+  _now="$(date +%s)"
+  _h="$(printf '{"alg":"ES256","kid":"%s","typ":"JWT"}' "$TINA4_ASC_KEY_ID" | _b64u)"
+  _c="$(printf '{"iss":"%s","iat":%s,"exp":%s,"aud":"appstoreconnect-v1"}' "$TINA4_ASC_ISSUER" "$_now" "$((_now + 600))" | _b64u)"
+  # openssl signs ECDSA as DER; a JWT wants the raw 64-byte r||s
+  _s="$(printf '%s.%s' "$_h" "$_c" | openssl dgst -sha256 -sign "$1" 2>/dev/null | python3 -c '
+import sys
+d = sys.stdin.buffer.read()
+i = 2 if d[1] < 0x80 else 2 + (d[1] & 0x7f)
+out = b""
+for _ in range(2):
+    n = d[i + 1]; v = d[i + 2:i + 2 + n]; i += 2 + n
+    out += v.lstrip(b"\0").rjust(32, b"\0")
+sys.stdout.buffer.write(out)' | _b64u)" || return 0
+  [ -n "$_s" ] || { printf 'unsigned'; return 0; }
+  curl -s -m 20 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $_h.$_c.$_s" \
+    "https://api.appstoreconnect.apple.com/v1/apps?limit=1" 2>/dev/null || true
+}
+
+# doctor: can this Mac reach the stores? (release and publish need it)
+doctor_store() {
+  if [ -n "${TINA4_ASC_KEY_ID:-}" ]; then
+    _k="${TINA4_ASC_KEY:-$HOME/.appstoreconnect/private_keys/AuthKey_$TINA4_ASC_KEY_ID.p8}"
+    if [ -z "${TINA4_ASC_ISSUER:-}" ]; then bad "App Store Connect key: set TINA4_ASC_ISSUER too"
+    elif [ ! -r "$_k" ]; then bad "App Store Connect key: $_k is not readable"
+    else
+      _st="$(asc_probe "$_k")"
+      case "$_st" in
+        200)     ok "App Store Connect key $TINA4_ASC_KEY_ID works (publish ios/macos uploads with it)" ;;
+        401|403) bad "App Store Connect refused key $TINA4_ASC_KEY_ID (HTTP $_st): check the key id, the issuer id, and that the key is active" ;;
+        unsigned) bad "App Store Connect key: $_k is not an EC private key (.p8)" ;;
+        *)       warn "App Store Connect not reached (HTTP ${_st:-none}): offline?" ;;
+      esac
+    fi
+  elif defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -q identifier; then
+    warn "Apple: an account is listed in Xcode, not proven. A lost sign-in shows only when release ios/macos exports (then: Xcode → Settings → Accounts). TINA4_ASC_KEY_ID + TINA4_ASC_ISSUER give a key doctor can check"
+  else
+    bad "Apple: no account in Xcode and no App Store Connect key → Xcode → Settings → Accounts, or TINA4_ASC_KEY_ID + TINA4_ASC_ISSUER"
+  fi
+  if [ -n "${TINA4_KEYSTORE:-}" ]; then
+    if [ ! -r "$TINA4_KEYSTORE" ]; then bad "upload key: TINA4_KEYSTORE $TINA4_KEYSTORE is not readable"
+    elif [ -z "${TINA4_KEY_ALIAS:-}" ] || [ -z "${TINA4_KS_PASS:-}" ]; then bad "upload key: set TINA4_KEY_ALIAS and TINA4_KS_PASS with TINA4_KEYSTORE"
+    elif "$KEYTOOL" -list -keystore "$TINA4_KEYSTORE" -storepass "$TINA4_KS_PASS" -alias "$TINA4_KEY_ALIAS" >/dev/null 2>&1; then
+      ok "upload key: alias $TINA4_KEY_ALIAS in $(basename "$TINA4_KEYSTORE")"
+    else bad "upload key: no alias $TINA4_KEY_ALIAS in $TINA4_KEYSTORE, or TINA4_KS_PASS is wrong"; fi
+  else warn "TINA4_KEYSTORE not set (release android signs with your upload key; tina4pascal keygen makes one)"; fi
+  if [ -n "${TINA4_PLAY_JSON:-}" ]; then
+    _ce="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["private_key"]; print(d["client_email"])' "$TINA4_PLAY_JSON" 2>/dev/null)" || _ce=""
+    if [ -n "$_ce" ]; then ok "Play service account $_ce (access is proven on publish android)"
+    else bad "TINA4_PLAY_JSON: $TINA4_PLAY_JSON is not a readable service-account key (client_email, private_key)"; fi
+  else warn "TINA4_PLAY_JSON not set (publish android needs a Play service-account key)"; fi
+}
+
 cmd_doctor() {
   say "${B}Tina4Pascal toolchain${Z}   ${D}$ROOT${Z}"
   say ""
@@ -258,7 +342,10 @@ cmd_doctor() {
   else warn "Xcode missing → install from the App Store"; fi
   xcode_problems | while IFS= read -r p; do bad "$p"; done
   command -v xcodegen >/dev/null 2>&1 && ok "xcodegen" || warn "xcodegen missing → tina4pascal setup ios"
-  if xcrun simctl list devices booted 2>/dev/null | grep -q 'Booted'; then
+  _sims="$(with_timeout 15 xcrun simctl list devices booted 2>/dev/null)" || _sims="TIMEOUT"
+  if [ "$_sims" = "TIMEOUT" ]; then
+    warn "iOS Simulator — simctl did not answer in 15 s (CoreSimulator stuck: quit Simulator, or restart the Mac)"
+  elif printf '%s\n' "$_sims" | grep -q 'Booted'; then
     ok "iOS Simulator — booted"
   else
     warn "iOS Simulator — none booted (tina4pascal emulator ios start)"
@@ -280,6 +367,9 @@ cmd_doctor() {
   say "${B}Java${Z}"
   if have_jdk; then ok "$("$JAVA" -version 2>&1 | head -1)   ${D}$JAVA_HOME${Z}"
   else warn "no JDK found (needed to package + sign APKs) → brew install openjdk@17"; fi
+  say ""
+  say "${B}Store access${Z}"
+  doctor_store
 }
 
 # ---- setup (downloads) -------------------------------------------------------
@@ -710,7 +800,9 @@ proj_dump_html() {
   # (POSIX sh has no locals here), so keep our state out of their way.
   dhout="$1"
   dhtgt="$(default_host_target)"
-  build_project "$dhtgt" >/dev/null 2>&1 || build_project "$dhtgt"
+  # quiet first; on failure build again with output, so the compiler's errors
+  # show (a subshell: build_project's die would otherwise exit here, silently)
+  ( build_project "$dhtgt" ) >/dev/null 2>&1 || build_project "$dhtgt"
   dhname="$(jget name "$(basename "$PWD")")"
   "$PWD/build/$dhtgt/$dhname" --dump-html "$dhout" >/dev/null 2>&1 \
     || die "could not render entry template to HTML (--dump-html)"
@@ -1170,6 +1262,7 @@ proj_android_aab() {
   "$JAVA" -jar "$bt_jar" validate --bundle "$aab" >/dev/null 2>&1 \
     && ok "AAB validated" || warn "bundletool validate reported issues (still produced)"
   ok "AAB (release-signed) → build/android/$name.aab   applicationId $bundle"
+  proj_release_check android || exit 1
   say "  upload to Play Console (internal testing → production);"
   say "  local test:  ${D}java -jar $bt_jar build-apks --bundle \"$aab\" --output app.apks --mode=universal${Z}"
 }
@@ -1413,10 +1506,10 @@ proj_ios_release() {
   proj_ios_stage    # sets ihost/iname/ibundle/iwork/iteam
   arch="$iwork/$iname.xcarchive"
   say "${D}xcodebuild archive (device, signed)${Z}"
-  xcodebuild -project "$ihost/Tina4Pascal.xcodeproj" -scheme Tina4Pascal \
+  xlog="$(xcodebuild -project "$ihost/Tina4Pascal.xcodeproj" -scheme Tina4Pascal \
     -destination 'generic/platform=iOS' -archivePath "$arch" \
-    DEVELOPMENT_TEAM="$iteam" -allowProvisioningUpdates archive 2>&1 \
-    | grep -qE "ARCHIVE SUCCEEDED" || die "archive failed (signing/provisioning — set your team in App Store Connect)"
+    DEVELOPMENT_TEAM="$iteam" -allowProvisioningUpdates archive 2>&1)" || true
+  printf '%s\n' "$xlog" | grep -qE "ARCHIVE SUCCEEDED" || xcode_failed "$xlog" "archive failed"
   cat > "$iwork/exportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1430,12 +1523,13 @@ PLIST
   # -allowProvisioningUpdates: lets Xcode create the Apple Distribution
   # certificate + App Store profile on first export (otherwise it fails).
   rm -rf "$iwork/export"
-  xcodebuild -exportArchive -archivePath "$arch" -exportPath "$iwork/export" \
-    -exportOptionsPlist "$iwork/exportOptions.plist" -allowProvisioningUpdates 2>&1 | grep -qE "EXPORT SUCCEEDED" \
-    || die "export failed"
+  xlog="$(xcodebuild -exportArchive -archivePath "$arch" -exportPath "$iwork/export" \
+    -exportOptionsPlist "$iwork/exportOptions.plist" -allowProvisioningUpdates 2>&1)" || true
+  printf '%s\n' "$xlog" | grep -qE "EXPORT SUCCEEDED" || xcode_failed "$xlog" "export failed"
   ipa="$(find "$iwork/export" -maxdepth 1 -name '*.ipa' | head -1)"
   [ -n "$ipa" ] && cp "$ipa" "$iwork/$iname.ipa"
   ok "IPA (App Store) → build/ios/$iname.ipa"
+  proj_release_check ios || exit 1
   say "  upload to TestFlight/App Store:  ${D}tina4pascal publish ios${Z}"
 }
 build_project_android() { proj_android_build "$@"; }
@@ -1959,6 +2053,245 @@ cmd_keygen() {
 }
 
 # release for a scaffolded project: android → Play-ready signed AAB.
+# ---- store screenshots --------------------------------------------------------
+# store screenshots <iphone|ipad|mac|android|all> [scene …] — exact-size store
+# screens rendered by the headless macOS build. Scenes come from tina4.json:
+#   "store": {"screenshots": [{"name": "01-home", "script": ["click 120 300", "dispatch app.next"]}]}
+# Each scene's lines are --script commands (click, drag, key, scroll, dispatch …);
+# the CLI adds the snap. Captions and device frames stay with the app.
+store_shot_size() {  # <target> → "<css width> <css height> <pixels per css px>"
+  case "$1" in
+    iphone)  echo "440 956 3" ;;    # 1320×2868, App Store iPhone 6.9"
+    ipad)    echo "1032 1376 2" ;;  # 2064×2752, App Store iPad 13"
+    mac)     echo "1440 900 2" ;;   # 2880×1800, Mac App Store
+    android) echo "360 720 3" ;;    # 1080×2160, Google Play phone
+    *) return 1 ;;
+  esac
+}
+proj_store() {
+  case "${1:-}" in
+    screenshots) shift; proj_store_screenshots "$@" ;;
+    *) die "store screenshots <iphone|ipad|mac|android|all> [scene …]" ;;
+  esac
+}
+proj_store_screenshots() {
+  sst="${1:-}"; [ -n "$sst" ] || die "store screenshots <iphone|ipad|mac|android|all> [scene …]"; shift
+  case "$sst" in
+    all) ssts="iphone ipad mac android" ;;
+    iphone|ipad|mac|android) ssts="$sst" ;;
+    *) die "store screenshots: unknown target $sst (iphone, ipad, mac, android or all)" ;;
+  esac
+  [ "$(uname -s)" = Darwin ] || die "store screenshots renders with the macOS build: run it on a Mac"
+  sfilter=" $* "
+  sdir="$PWD/build/store-scenes"; rm -rf "$sdir"; mkdir -p "$sdir"
+  snames="$(python3 - "$PWD/tina4.json" "$sdir" <<'PY'
+import json, os, re, sys
+d = json.loads(re.sub(r"(?m)^\s*//.*$", "", open(sys.argv[1]).read()))
+for s in d.get("store", {}).get("screenshots", []):
+    n = str(s.get("name", ""))
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", n):
+        sys.exit("store.screenshots: a scene name must be letters, digits, '.', '_' or '-' (got %r)" % n)
+    lines = s.get("script", [])
+    if isinstance(lines, str): lines = [lines]
+    open(os.path.join(sys.argv[2], n + ".script"), "w").write("".join(str(l) + "\n" for l in lines))
+    print(n)
+PY
+)" || die "could not read store.screenshots in tina4.json"
+  [ -n "$snames" ] || die 'no scenes: add "store": {"screenshots": [{"name": "01-home", "script": []}]} to tina4.json'
+  for want in $*; do
+    printf '%s\n' "$snames" | grep -qx "$want" || die "store screenshots: no scene named $want in tina4.json"
+  done
+  sht="$(default_host_target)"
+  ( build_project "$sht" ) >/dev/null 2>&1 || build_project "$sht"
+  sbin="$(where_project "$sht")"
+  sfail=0
+  for t in $ssts; do
+    read -r sw sh_ sc <<SIZE
+$(store_shot_size "$t")
+SIZE
+    odir="$PWD/store/screenshots/$t"; mkdir -p "$odir"
+    for n in $snames; do
+      [ "$sfilter" = "  " ] || case "$sfilter" in *" $n "*) ;; *) continue ;; esac
+      png="$odir/$n.png"; rm -f "$png"
+      { cat "$sdir/$n.script"; printf 'snap %s\n' "$png"; } > "$sdir/$n-$t.script"
+      TINA4_SNAP_SCALE="$sc" "$sbin" --script "$sdir/$n-$t.script" --width "$sw" --height "$sh_" >/dev/null 2>&1 || true
+      gw="$(sips -g pixelWidth "$png" 2>/dev/null | awk '/pixelWidth/{print $2}')"
+      gh="$(sips -g pixelHeight "$png" 2>/dev/null | awk '/pixelHeight/{print $2}')"
+      if [ "$gw" = "$((sw * sc))" ] && [ "$gh" = "$((sh_ * sc))" ]; then ok "store/screenshots/$t/$n.png  ${gw}×${gh}"
+      else bad "$t/$n: wanted $((sw * sc))×$((sh_ * sc)), got ${gw:-no image}${gh:+×$gh}"; sfail=1; fi
+    done
+  done
+  [ "$sfail" -eq 0 ] || exit 1
+}
+
+# ---- release check (ADR-0022) -----------------------------------------------
+# `release check <ios|macos|android> [artifact]` reads the BUILT artifact (IPA,
+# Mac .pkg, AAB), compares it with tina4.json and the store rules, and prints
+# one ✓/✗/! line per check. `release` runs it after building; `publish` runs it
+# first and uploads nothing when it fails. No flag skips it: fix tina4.json or
+# the build. Store rules live here, once:
+PLAY_MIN_TARGET_SDK=36   # Google Play: new apps and app updates, from 2026-08-31
+ICON_MAX_DIFF=12         # mean colour difference (0-255, at 64²) a built icon may have from its source
+RC_FAIL=0
+rc_ok()   { ok "$*"; }
+rc_bad()  { bad "$*"; RC_FAIL=$((RC_FAIL + 1)); }
+rc_plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true; }
+# rc_icon <built.png> <source.png> <label> — the built icon is its source
+rc_icon() {
+  _rit="$(icon_tool)" || { rc_bad "$3: could not build the icon tool"; return; }
+  _rd="$("$_rit" diff "$1" "$2" 2>/dev/null)" || _rd=""
+  if [ -z "$_rd" ]; then rc_bad "$3: could not read the icon in the build"
+  elif awk "BEGIN{exit !($_rd <= $ICON_MAX_DIFF)}"; then rc_ok "$3 matches $(basename "$2")"
+  else rc_bad "$3 differs from its source $(basename "$2") (difference $_rd): rebuild with release"; fi
+}
+# the Info.plist checks iOS and the Mac share
+rc_apple_info() {  # rc_apple_info <Info.plist>
+  _rv="$(jget versionName 1.0)"; _rc="$(jget_num versionCode 1)"
+  _gv="$(rc_plist "$1" CFBundleShortVersionString)"; _gc="$(rc_plist "$1" CFBundleVersion)"
+  if [ "$_gv" = "$_rv" ] && [ "$_gc" = "$_rc" ]; then rc_ok "version $_gv ($_gc)"
+  else
+    [ "$_gv" = "$_rv" ] || rc_bad "version $_gv in the build, versionName $_rv in tina4.json"
+    [ "$_gc" = "$_rc" ] || rc_bad "build number $_gc in the build, versionCode $_rc in tina4.json"
+  fi
+  encryption_answer
+  _ge="$(rc_plist "$1" ITSAppUsesNonExemptEncryption)"
+  if [ -z "$ENC" ] && [ -z "$_ge" ]; then
+    warn "no export-compliance answer: set \"usesNonExemptEncryption\" in tina4.json, or App Store Connect asks on every upload"
+  elif [ "$_ge" = "$ENC" ]; then rc_ok "ITSAppUsesNonExemptEncryption $ENC"
+  else rc_bad "ITSAppUsesNonExemptEncryption is '${_ge:-not set}' in the build, usesNonExemptEncryption '${ENC:-not set}' in tina4.json"; fi
+}
+# rc_codesign <app> <want authority regex> — signature, identity, team, get-task-allow
+rc_codesign() {
+  _ri="$(codesign -dvv "$1" 2>&1)" || true
+  if ! printf '%s\n' "$_ri" | grep -q '^Authority='; then
+    rc_bad "not signed for distribution (no signing identity; run: tina4pascal release $RC_T)"; return
+  fi
+  _ra="$(printf '%s\n' "$_ri" | sed -n 's/^Authority=//p' | head -1)"
+  if printf '%s\n' "$_ra" | grep -qE "$2"; then rc_ok "signed: $_ra"
+  else rc_bad "not signed for distribution (signed by '$_ra'; the store needs $2)"; fi
+  codesign --verify --deep --strict "$1" >/dev/null 2>&1 && rc_ok "signature valid" \
+    || rc_bad "signature broken: the bundle changed after signing"
+  _rt="$(printf '%s\n' "$_ri" | sed -n 's/^TeamIdentifier=//p')"; _rw="$(ios_team)"
+  [ -z "$_rw" ] || [ "$_rt" = "$_rw" ] || rc_bad "signed by team $_rt, tina4.json/TINA4_IOS_TEAM says $_rw"
+  codesign -d --entitlements - --xml "$1" 2>/dev/null | plutil -convert xml1 -o - - 2>/dev/null \
+    | grep -A1 'get-task-allow' | grep -q '<true/>' \
+    && rc_bad "get-task-allow is on: a development build, not a store build"
+  return 0
+}
+
+rc_ios() {
+  _ra="${1:-$PWD/build/ios/$(jget name "$(basename "$PWD")").ipa}"
+  [ -e "$_ra" ] || { rc_bad "no IPA at ${_ra#$PWD/}: run tina4pascal release ios"; return; }
+  _rx="$(mktemp -d)"
+  case "$_ra" in
+    *.ipa) ( cd "$_rx" && unzip -q "$_ra" ) || { rc_bad "cannot unzip $_ra"; rm -rf "$_rx"; return; }
+           _rapp="$(find "$_rx/Payload" -maxdepth 1 -name '*.app' | head -1)" ;;
+    *.app) _rapp="$_ra" ;;
+    *)     rc_bad "release check ios takes an .ipa or .app"; rm -rf "$_rx"; return ;;
+  esac
+  _rp="$_rapp/Info.plist"
+  [ -f "$_rp" ] || { rc_bad "no Info.plist in the app"; rm -rf "$_rx"; return; }
+  say "${D}$(rc_plist "$_rp" CFBundleIdentifier) · ${_ra#$PWD/}${Z}"
+  rc_apple_info "$_rp"
+  # background modes: exactly tina4.json ios.backgroundModes (ADR-0021)
+  _rw="$(jget_nested_list backgroundModes | sort | tr '\n' ' ' | sed 's/ $//')"
+  _rg="$(plutil -extract UIBackgroundModes json -o - "$_rp" 2>/dev/null | grep -oE '"[^"]*"' | tr -d '"' | sort | tr '\n' ' ' | sed 's/ $//')"
+  if [ "$_rg" = "$_rw" ]; then rc_ok "background modes: ${_rg:-none}"
+  else rc_bad "background modes '${_rg:-none}' in the build, ios.backgroundModes '${_rw:-none}' in tina4.json"; fi
+  # every purpose string the runtime needs (the template's list) is there, not empty
+  _rn=0
+  for k in $(grep -oE 'NS[A-Za-z]+UsageDescription' "$ROOT/ios/app/Info.plist" | sort -u); do
+    [ -n "$(rc_plist "$_rp" "$k")" ] || { rc_bad "$k is missing or empty (App Store rejects the upload, ITMS-90683)"; _rn=$((_rn + 1)); }
+  done
+  [ "$_rn" -eq 0 ] && rc_ok "purpose strings present"
+  # the icon iOS shows is the project's
+  _ricon="$(ls -S "$_rapp"/AppIcon*.png 2>/dev/null | head -1)"
+  if [ -n "$_ricon" ]; then rc_icon "$_ricon" "$(project_icon)" "app icon"
+  else rc_bad "no app icon in the bundle"; fi
+  rc_codesign "$_rapp" '^Apple Distribution'
+  rm -rf "$_rx"
+}
+
+rc_macos() {
+  _rn="$(jget name "$(basename "$PWD")")"
+  _ra="${1:-$PWD/build/macos-store/$_rn.pkg}"
+  [ -e "$_ra" ] || { rc_bad "no package at ${_ra#$PWD/}: run tina4pascal release macos"; return; }
+  _rx="$(mktemp -d)"
+  case "$_ra" in
+    *.pkg)
+      _rs="$(pkgutil --check-signature "$_ra" 2>&1)" || true
+      if printf '%s\n' "$_rs" | grep -qE '(3rd Party Mac Developer Installer|Mac Installer Distribution)'; then
+        rc_ok "package signed: $(printf '%s\n' "$_rs" | grep -oE '(3rd Party Mac Developer Installer|Mac Installer Distribution)[^(]*' | head -1)"
+      else rc_bad "package not signed for the Mac App Store (needs a Mac Installer Distribution certificate)"; fi
+      pkgutil --expand-full "$_ra" "$_rx/x" >/dev/null 2>&1 || { rc_bad "cannot expand $_ra"; rm -rf "$_rx"; return; }
+      _rapp="$(find "$_rx/x" -name '*.app' -maxdepth 4 -type d | head -1)" ;;
+    *.app)
+      rc_bad "a bare .app: the Mac App Store takes the signed .pkg from tina4pascal release macos"
+      _rapp="$_ra" ;;
+    *) rc_bad "release check macos takes a .pkg or .app"; rm -rf "$_rx"; return ;;
+  esac
+  _rp="$_rapp/Contents/Info.plist"
+  [ -f "$_rp" ] || { rc_bad "no app inside the package"; rm -rf "$_rx"; return; }
+  say "${D}$(rc_plist "$_rp" CFBundleIdentifier) · ${_ra#$PWD/}${Z}"
+  rc_apple_info "$_rp"
+  for k in $(plutil -convert xml1 -o - "$_rp" | grep -oE 'NS[A-Za-z]+UsageDescription' | sort -u); do
+    [ -n "$(rc_plist "$_rp" "$k")" ] || rc_bad "$k is empty"
+  done
+  # the icon: the one mac_icon_into makes from the project now
+  _ricns="$_rapp/Contents/Resources/$(rc_plist "$_rp" CFBundleIconFile | sed 's/\.icns$//').icns"
+  if [ -f "$_ricns" ] && mac_icon_into "$PWD" "$_rx/want.icns"; then
+    iconutil -c iconset "$_ricns" -o "$_rx/got.iconset" 2>/dev/null || true
+    iconutil -c iconset "$_rx/want.icns" -o "$_rx/want.iconset" 2>/dev/null || true
+    rc_icon "$(ls -S "$_rx/got.iconset"/*.png 2>/dev/null | head -1)" "$(ls -S "$_rx/want.iconset"/*.png 2>/dev/null | head -1)" "app icon"
+  else rc_bad "no app icon in the bundle"; fi
+  codesign -d --entitlements - --xml "$_rapp" 2>/dev/null | plutil -convert xml1 -o - - 2>/dev/null \
+    | grep -A1 'com.apple.security.app-sandbox' | grep -q '<true/>' \
+    && rc_ok "App Sandbox on" || rc_bad "App Sandbox is off (the Mac App Store requires it)"
+  rc_codesign "$_rapp" '^(Apple Distribution|3rd Party Mac Developer Application)'
+  rm -rf "$_rx"
+}
+
+rc_android() {
+  _ra="${1:-$PWD/build/android/$(jget name "$(basename "$PWD")").aab}"
+  [ -f "$_ra" ] || { rc_bad "no AAB at ${_ra#$PWD/}: run tina4pascal release android"; return; }
+  _rbt="$(resolve_bundletool)" || { rc_bad "could not obtain bundletool"; return; }
+  _rm="$("$JAVA" -jar "$_rbt" dump manifest --bundle "$_ra" 2>/dev/null)" || _rm=""
+  [ -n "$_rm" ] || { rc_bad "cannot read the manifest in $_ra"; return; }
+  _ma() { printf '%s\n' "$_rm" | grep -oE "android:$1=\"[^\"]*\"" | head -1 | sed -E 's/.*="([^"]*)"/\1/'; }
+  say "${D}$(printf '%s\n' "$_rm" | grep -oE ' package="[^"]*"' | head -1 | sed -E 's/.*="(.*)"/\1/') · ${_ra#$PWD/}${Z}"
+  _rv="$(jget versionName 1.0)"; _rc="$(jget_num versionCode 1)"
+  _gv="$(_ma versionName)"; _gc="$(_ma versionCode)"
+  if [ "$_gv" = "$_rv" ] && [ "$_gc" = "$_rc" ]; then rc_ok "version $_gv ($_gc)"
+  else
+    [ "$_gv" = "$_rv" ] || rc_bad "versionName $_gv in the build, versionName $_rv in tina4.json"
+    [ "$_gc" = "$_rc" ] || rc_bad "versionCode $_gc in the build, versionCode $_rc in tina4.json"
+  fi
+  _gt="$(_ma targetSdkVersion)"
+  if [ -n "$_gt" ] && [ "$_gt" -ge "$PLAY_MIN_TARGET_SDK" ] 2>/dev/null; then rc_ok "targetSdkVersion $_gt"
+  else rc_bad "targetSdkVersion ${_gt:-not set}: Google Play needs $PLAY_MIN_TARGET_SDK or higher (set \"androidTargetSdk\": $PLAY_MIN_TARGET_SDK in tina4.json)"; fi
+  _rs="$("$JARSIGNER" -verify -verbose -certs "$_ra" 2>&1)" || true
+  if printf '%s\n' "$_rs" | grep -q 'jar is unsigned'; then rc_bad "not signed: sign with your upload key (TINA4_KEYSTORE)"
+  elif printf '%s\n' "$_rs" | grep -q 'CN="*Android Debug'; then rc_bad "signed with the Android debug key: Play needs your upload key (TINA4_KEYSTORE)"
+  elif printf '%s\n' "$_rs" | grep -q 'jar verified'; then
+    rc_ok "signed: $(printf '%s\n' "$_rs" | grep -oE 'Signed by "[^"]*"' | head -1 | sed 's/Signed by //')"
+  else rc_bad "signature does not verify"; fi
+  _rperm="$(printf '%s\n' "$_rm" | grep -A2 'uses-permission' | grep -oE 'android:name="[^"]*"' | sed -E 's/.*="(android\.permission\.)?([^"]*)"/\2/' | sort -u | tr '\n' ' ')"
+  say "  permissions: ${_rperm:-none}"
+}
+
+# proj_release_check <ios|macos|android> [artifact] — 0 when nothing failed
+proj_release_check() {
+  RC_T="${1:-}"; RC_FAIL=0
+  case "$RC_T" in
+    ios)     shift; rc_ios "$@" ;;
+    macos)   shift; rc_macos "$@" ;;
+    android) shift; rc_android "$@" ;;
+    *) die "release check <ios|macos|android> [artifact]" ;;
+  esac
+  if [ "$RC_FAIL" -eq 0 ]; then ok "release check $RC_T: no problems"; return 0; fi
+  bad "release check $RC_T: $RC_FAIL problem(s)"; return 1
+}
+
 proj_release() {
   case "${1:-android}" in
     android)       TINA4_AAB=1 build_project android ;;
@@ -1967,7 +2300,8 @@ proj_release() {
     ios)           proj_ios_release ;;
     macos)         proj_macos_release ;;
     win64|windows) proj_win_release ;;
-    *) die "release <android|amazon|ios|macos|win64>" ;;
+    check)         shift; proj_release_check "$@"; exit $? ;;
+    *) die "release <android|amazon|ios|macos|win64|check>" ;;
   esac
 }
 
@@ -2110,14 +2444,12 @@ PLIST
   rm -rf "$mout/export"
   mlog="$(xcodebuild -exportArchive -archivePath "$march" -exportPath "$mout/export" \
     -exportOptionsPlist "$mout/exportOptions.plist" -allowProvisioningUpdates 2>&1)" || true  # set -e: report it below
-  printf '%s\n' "$mlog" | grep -q "EXPORT SUCCEEDED" || {
-    printf '%s\n' "$mlog" | grep -A2 -E "error|Error" | head -8
-    die "export failed (signed in to Xcode with the team? bundle id registered?)"
-  }
+  printf '%s\n' "$mlog" | grep -q "EXPORT SUCCEEDED" || xcode_failed "$mlog" "export failed"
   mpkg="$(find "$mout/export" -maxdepth 1 -name '*.pkg' | head -1)"
   [ -n "$mpkg" ] || die "export produced no .pkg"
   cp "$mpkg" "$mout/$name.pkg"
   ok "Mac App Store package → build/$msub/$name.pkg"
+  proj_release_check macos || exit 1
   say "  upload to App Store Connect:  ${D}tina4pascal publish macos${Z}"
 }
 
@@ -2287,6 +2619,10 @@ proj_ios_deploy() {
 
 # publish <android|ios> — upload the release artifact to the store.
 proj_publish() {
+  # ADR-0022: nothing that fails the release check is uploaded
+  case "${1:-}" in
+    android|ios|macos) proj_release_check "$1" || die "release check failed: nothing uploaded" ;;
+  esac
   case "${1:-}" in
     android) proj_publish_android ;;
     ios)     proj_publish_ios ;;
@@ -2401,7 +2737,7 @@ cmd_deploy() {
 # the first available iPhone/iPad; fall back to a USB idevice_id UDID.
 ios_udid() {
   [ -n "${IOS_UDID:-}" ] && { echo "$IOS_UDID"; return; }
-  devices="$(xcrun devicectl list devices 2>/dev/null || true)"
+  devices="$(with_timeout 20 xcrun devicectl list devices 2>/dev/null || true)"
   # A physical device always wins: iOS work here is device-only (ADR-0005), and
   # a booted simulator listed as "connected" must never receive a deploy, a
   # screenshot or a recording meant for the phone. Physical UDIDs come in two
@@ -3027,10 +3363,16 @@ ${B}store builds${Z}  (inside a project dir)
   release win64              Authenticode-signed .exe (SimplySign Desktop logged in,
                              or TINA4_WIN_CERT .p12) — from macOS/Linux via osslsigncode
                              (on Windows, tina4pascal.ps1 signs via signtool + the SDK)
+  release check ios|macos|android [file]
+                             audit the built IPA / .pkg / AAB against tina4.json and the
+                             store rules (release runs it; publish refuses on a ✗)
   publish android            upload the AAB to Play    (TINA4_PLAY_JSON [,TINA4_PLAY_TRACK])
   publish ios                upload the IPA to TestFlight/App Store
                              (TINA4_ASC_KEY_ID / TINA4_ASC_ISSUER + ~/.appstoreconnect key)
   storekit [out]             StoreKit test file from tina4.json "store" products
+  store screenshots <iphone|ipad|mac|android|all> [scene …]
+                             exact-size store screenshots of tina4.json store.screenshots
+                             scenes, rendered by the headless macOS build
   maven-fetch <lock>         fetch + sha256-verify a pinned Maven lock (android/stores/*) into ~/.tina4/maven
 
 ${B}debug loop${Z}
@@ -3041,9 +3383,9 @@ ${B}drive the app${Z}  (the device-automation the IDE builds on)
   screenshot <target> [out.png]   grab the app screen  (android · ios · macos)
   record <android|ios> [out.mp4] [--duration N]
                                   video of the device screen (until Ctrl+C or
-                                  `record stop`); ios needs the USB cable
+                                  record stop); ios needs the USB cable
   ios-tunnel [start|status|stop]  manage the iOS RemoteXPC tunnel (sudo if needed;
-                                  `setup ios --tunnel-nopasswd` for zero prompts)
+                                  setup ios --tunnel-nopasswd for zero prompts)
                                   (auto-started by screenshot/logs ios)
   tap <target> X Y                click/tap at screen coords
   swipe <target> X1 Y1 X2 Y2 [ms] scroll / drag
@@ -3083,6 +3425,7 @@ case "$cmd" in
   maven-fetch) [ -f "${1:-}" ] || die "usage: tina4pascal maven-fetch <lockfile>"
               maven_fetch_lock "$1" || die "maven-fetch: download or checksum verification failed" ;;
   storekit)   if is_project; then proj_storekit "$@"; else die "storekit: run inside a project dir"; fi ;;
+  store)      if is_project; then proj_store "$@"; else die "store: run inside a project dir"; fi ;;
   release)    if is_project; then proj_release "$@"; else cmd_release "$@"; fi ;;
   publish)    if is_project; then proj_publish "$@"; else die "publish: run inside a project dir (publish <android|ios|macos>)"; fi ;;
   deploy)     if is_project; then proj_deploy "$@"; else case "${1:-}" in android|ios|macos|win64|windows|linux) cmd_run_target "$@" ;; *) cmd_deploy "$@" ;; esac; fi ;;

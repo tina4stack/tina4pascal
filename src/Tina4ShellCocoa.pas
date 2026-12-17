@@ -1677,13 +1677,47 @@ var
   rep, srgb: NSBitmapImageRep;
   png: NSData;
   pool: NSAutoreleasePool;
+  sc: Double;
+  pw, ph: Integer;
+  csp: CGColorSpaceRef; cg: CGContextRef; cgimg: CGImageRef;
 begin
   if FView = nil then Exit;
   pool := NSAutoreleasePool.alloc.init;
   // render the (flipped) view straight into an off-screen bitmap — no window
-  // needs to be visible, so this works headless and never steals focus
-  rep := FView.bitmapImageRepForCachingDisplayInRect(FView.bounds);
-  FView.cacheDisplayInRect_toBitmapImageRep(FView.bounds, rep);
+  // needs to be visible, so this works headless and never steals focus.
+  // TINA4_SNAP_SCALE=1..4 sets the pixels per CSS px (store screenshots need
+  // 3x for iPhone); unset, the bitmap follows the screen (2x on Retina).
+  sc := StrToFloatDef(GetEnvironmentVariable('TINA4_SNAP_SCALE'), 0);
+  rep := nil;
+  if (sc >= 1) and (sc <= 4) then
+  begin
+    // draw the view into a bitmap context of the asked pixel size, scaled so
+    // one CSS px covers sc pixels, then wrap the result as an image rep
+    pw := Round(FView.bounds.size.width * sc); ph := Round(FView.bounds.size.height * sc);
+    csp := CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    cg := CGBitmapContextCreate(nil, pw, ph, 8, pw * 4, csp,
+      CGBitmapInfo(Cardinal(kCGImageAlphaPremultipliedLast) or Cardinal(kCGBitmapByteOrder32Big)));
+    CGColorSpaceRelease(csp);
+    if cg <> nil then
+    begin
+      CGContextScaleCTM(cg, sc, sc);
+      FView.displayRectIgnoringOpacity_inContext(FView.bounds,
+        NSGraphicsContext.graphicsContextWithGraphicsPort_flipped(cg, False));
+      cgimg := CGBitmapContextCreateImage(cg);
+      if cgimg <> nil then
+      begin
+        rep := NSBitmapImageRep(NSBitmapImageRep.alloc.initWithCGImage(cgimg));
+        rep.autorelease;
+        CGImageRelease(cgimg);
+      end;
+      CGContextRelease(cg);
+    end;
+  end;
+  if rep = nil then
+  begin
+    rep := FView.bitmapImageRepForCachingDisplayInRect(FView.bounds);
+    FView.cacheDisplayInRect_toBitmapImageRep(FView.bounds, rep);
+  end;
   // On a wide-gamut (Display P3) screen the cached bitmap carries the display's
   // colour space, so a saved PNG is P3-tagged and its raw bytes are P3-encoded
   // (sRGB #ff0000 becomes ~#ea3323). Convert to sRGB so the PNG is portable and

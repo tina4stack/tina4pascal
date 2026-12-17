@@ -9,6 +9,7 @@
 //   icns   <src> <out.icns>                 .icns at every size; an opaque square source
 //                                           gets the macOS shape first, a shaped one is kept
 //   ico    <src> <out.ico>                  Windows .ico, 256 down to 16
+//   diff   <a> <b>                          mean colour difference 0-255 at 64² (release check)
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -93,5 +94,17 @@ case "ico":
   else { die("cannot write \(out)") }
   for s in sizes { CGImageDestinationAddImage(d, scaled(src, s), nil) }
   if !CGImageDestinationFinalize(d) { die("cannot write \(out)") }
+case "diff":                                     // diff <a> <b> → mean |a-b| 0-255 at 64², RGB on white
+  func px(_ img: CGImage) -> [UInt8] {
+    let n = 64, c = canvas(n, opaque: true)
+    c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: n, height: n))
+    c.draw(img, in: CGRect(x: 0, y: 0, width: n, height: n))
+    let p = c.data!.bindMemory(to: UInt8.self, capacity: c.bytesPerRow * n)
+    var o = [UInt8](); for y in 0..<n { for x in 0..<n { for k in 0..<3 { o.append(p[y * c.bytesPerRow + x * 4 + k]) } } }
+    return o
+  }
+  let p = px(src), q = px(load(out)); var s = 0.0
+  for i in 0..<p.count { s += abs(Double(p[i]) - Double(q[i])) }
+  print(String(format: "%.1f", s / Double(p.count)))
 default: die("unknown mode \(a[1])")
 }
