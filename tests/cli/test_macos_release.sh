@@ -123,12 +123,14 @@ check "failed export: release macos says why"     'printf "%s" "$out" | grep -q 
 mkdir -p "$P/build/macos-store/storedemo.xcarchive"
 out="$(cd "$P" && TINA4_IOS_TEAM=ZZZZZZZZZZ sh "$CLI" publish macos 2>&1)"; rc=$?
 check "failed upload: publish macos fails"        '[ $rc -ne 0 ]'
-check "failed upload: publish macos says why"     'printf "%s" "$out" | grep -q "upload failed"'
+# an empty archive never reaches the upload: the release check (ADR-0022) stops it
+check "broken build: publish macos refuses, nothing uploaded" 'printf "%s" "$out" | grep -q "release check failed: nothing uploaded"'
 # publish ios had the same flaw
 mkdir -p "$P/build/ios/storedemo.xcarchive"
 out="$(cd "$P" && TINA4_IOS_TEAM=ZZZZZZZZZZ sh "$CLI" publish ios 2>&1)"; rc=$?
 check "failed upload: publish ios fails"          '[ $rc -ne 0 ]'
-check "failed upload: publish ios says why"       'printf "%s" "$out" | grep -q "upload failed"'
+# an empty archive never reaches the upload: the release check (ADR-0022) stops it
+check "broken build: publish ios refuses, nothing uploaded" 'printf "%s" "$out" | grep -q "release check failed: nothing uploaded"'
 
 # ---- 5. optional: Xcode export to a signed .pkg (needs the Apple team) -------
 if [ "${TINA4_TEST_EXPORT:-0}" = "1" ]; then
