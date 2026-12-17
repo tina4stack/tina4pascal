@@ -66,6 +66,7 @@ gets an **ADR**. Conventions and templates: [`plan/README.md`](plan/README.md).
 - [ADR-0019](plan/adr/0019-device-screen-recording.md) — `record android|ios`: device screen video over USB from a CLI-built Tina4 Record app; physical devices win over simulators
 - [ADR-0020](plan/adr/0020-export-compliance-from-tina4-json.md) — export compliance: `usesNonExemptEncryption` is the developer's answer; never defaulted
 - [ADR-0021](plan/adr/0021-ios-background-modes-opt-in.md) — iOS background modes are opt-in per project; background location answers `unavailable` without the mode
+- [ADR-0022](plan/adr/0022-release-check-gates-publish.md) — `release check` audits the built artifact; `publish` uploads nothing that fails it (proposed)
 
 ### Drift tracker — `plan/drift/`
 - [framework-gaps](plan/drift/framework-gaps.md) — standing table of claim-vs-code gaps; read before promising a capability ([how to maintain](plan/drift/README.md))
@@ -87,6 +88,7 @@ gets an **ADR**. Conventions and templates: [`plan/README.md`](plan/README.md).
 - [app-icons](plan/app-icons.md) — full-bleed default icon; one Mac icon rule for `dev` and `release macos`; built icons tested against their source
 - [encryption-declaration](plan/encryption-declaration.md) — `usesNonExemptEncryption` in tina4.json writes the export-compliance key for iOS and Mac (ADR-0020)
 - [ios-background-modes](plan/ios-background-modes.md) — iOS background modes only from tina4.json `ios.backgroundModes`; guarded background location (ADR-0021)
+- [developer-release-kit](plan/developer-release-kit.md) — `release check`, export errors, `doctor` store access, `store screenshots`, purchase testing (ADR-0022, planning)
 
 ## Skills
 
