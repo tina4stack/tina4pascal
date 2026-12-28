@@ -2561,6 +2561,11 @@ begin
        end;
     1: begin
          SetActiveTag(nil);               // release: drop :active
+         if GSelecting and (Abs(cx - GSelAnchorX) < 4) and (Abs(cy + GScrollY - GSelAnchorY) < 4) then
+         begin                            // nothing was dragged over: a tap on what is there, like any other
+           GSelecting := False; GHasSel := False; GMoved := False;
+           SetTextSelection(False, 0, 0, 0, 0); GLayoutDirty := True;
+         end;
          if GSelecting then               // finish a text-selection drag: keep it
          begin
            SetTextSelection(True, GSelAnchorX, GSelAnchorY, cx, cy + GScrollY);

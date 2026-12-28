@@ -133,6 +133,9 @@ type
     function IsMixedInlineText(Tag: THTMLTag; const St: TComputedStyle): Boolean;
     { The width of Tag's content laid out without wrapping, edges not included. }
     function WrappedEdges(Tag: THTMLTag; const St: TComputedStyle): Single;
+    function PictureW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
+    function StacksBlocks(Tag: THTMLTag; const St: TComputedStyle): Boolean;
+    function StackedW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
     function MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
     function MakeContainerBox(Tag: THTMLTag; const ParentStyle: TComputedStyle;
       AvailW: Single; const d: string; ForceH: Single = -1): TLayoutBox;
@@ -2856,6 +2859,56 @@ begin
   Result := cs.Padding.Horz + cs.BorderWidths.Horz + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right) + WrappedEdges(only, cs);
 end;
 
+{ Only plain blocks under one another, or list items: the item is as wide as its widest line, not as all of them in a row. }
+function TLayoutEngine.StacksBlocks(Tag: THTMLTag; const St: TComputedStyle): Boolean;
+var c: THTMLTag; n: Integer; d: string;
+begin
+  n := 0;
+  d := LowerCase(St.Display);
+  if (d <> 'block') and (d <> 'list-item') then Exit(False);
+  for c in Tag.Children do
+    if IsTextNode(c) then begin if Trim(c.Text) <> '' then Exit(False); end
+    else
+    begin
+      d := LowerCase(TComputedStyle.ForTag(c, St, FSheet).Display);
+      if IsFormControlTag(c.TagName) then Exit(False);
+      if (d = 'block') or (d = 'list-item') then Inc(n)
+      else Exit(False);
+    end;
+  Result := n > 0;
+end;
+
+function TLayoutEngine.StackedW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
+var c: THTMLTag; cs: TComputedStyle; w: Single;
+begin
+  Result := 0;
+  for c in Tag.Children do
+  begin
+    if IsTextNode(c) then Continue;
+    cs := TComputedStyle.ForTag(c, St, FSheet);
+    w := ResolveSize(cs.ExplicitWidth, CW);
+    if w < 0 then
+      if StacksBlocks(c, cs) then w := StackedW(c, cs, CW)
+      else w := Max(MaxContentW(c, cs), PictureW(c, cs, CW)) + WrappedEdges(c, cs);
+    Result := Max(Result, w + cs.Padding.Horz + cs.BorderWidths.Horz + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right));
+  end;
+end;
+
+{ The widest <img> in a flex item, at the size it will be drawn: from its own pixels, or from a height it was given. }
+function TLayoutEngine.PictureW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
+var c: THTMLTag; b: TLayoutBox;
+begin
+  Result := 0;
+  if SameText(Tag.TagName, 'img') then
+  begin
+    b := MakeReplacedBox(Tag, St, CW);
+    if b <> nil then begin Result := b.W; b.Free; end;
+    Exit;
+  end;
+  for c in Tag.Children do
+    if not IsTextNode(c) then Result := Max(Result, PictureW(c, TComputedStyle.ForTag(c, St, FSheet), CW));
+end;
+
 function TLayoutEngine.MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
 var box: TLayoutBox; savedFloats: array of TFloatBand; i: Integer; one: TComputedStyle;
 begin
@@ -3234,6 +3287,10 @@ begin
             baseW[i] := MaxContentW(itemTags[i], cs) + cs.Padding.Horz + cs.BorderWidths.Horz
           else
           begin
+            if StacksBlocks(itemTags[i], cs) then
+              baseW[i] := StackedW(itemTags[i], cs, contentW) + cs.Padding.Horz + cs.BorderWidths.Horz
+            else
+            begin
             sb := TStringBuilder.Create;
             try
               CollectInlineText(itemTags[i], sb);
@@ -3250,8 +3307,9 @@ begin
               FCanvas.FontFamily := ''; FCanvas.FontWeight := 0; FCanvas.LetterSpacing := 0;
             finally sb.Free; end;
             // reserve room for any explicitly-sized replaced graphic inside
-            baseW[i] := Max(m.Width, MaxReplacedW(itemTags[i])) + WrappedEdges(itemTags[i], cs) +
+            baseW[i] := Max(m.Width, Max(MaxReplacedW(itemTags[i]), PictureW(itemTags[i], cs, contentW))) + WrappedEdges(itemTags[i], cs) +
               cs.Padding.Horz + cs.BorderWidths.Horz;
+            end;
           end;
         end;
         // an item takes up its margins too (auto ones, -1, share what is left)

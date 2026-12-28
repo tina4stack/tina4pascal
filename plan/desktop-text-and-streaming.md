@@ -13,7 +13,8 @@ arrives, keep its place in a list that grows, and take a file or a camera pictur
 - [x] `OnAppTick`: the program's own work between events, on all three desktops; HTTP replies are pumped there too
 - [x] `Tina4PickFile` on all three; `<input type=file>` opens it and fires `onchange`
 - [x] macOS: Cmd+V, Option letters, an app menu with Quit, and a live `<camera-view>` with `Tina4CameraFrame`
-- [x] `--script`: `tap ID`, `wait MS`, `until ID TEXT`
+- [x] `--script`: `tap ID`, `wait MS`, `until ID TEXT`, `limit MS` (how long an `until` waits)
+- [x] `TinaSetAttr`: change one attribute without replacing the element
 
 ## Parity
 | Surface | macOS | iOS | Android | Windows | Linux |
@@ -28,7 +29,10 @@ arrives, keep its place in a list that grows, and take a file or a camera pictur
 ## Tests (real)
 - [x] `tests/test_sse_post.pas`: 11 checks against a server inside the test that cuts its chunks in awkward places.
       With the chunk decoder taken out, 3 fail
-- [x] `tests/test_textedit.pas`: 31 checks
+- [x] `tests/test_textedit.pas`: 32 checks
+- [x] `tests/test_app_layout.pas`: 11 checks on the frame of an app: a bar, a list that scrolls, a line to write in. Before the
+      fixes below 4 of its first 7 failed
+- [x] All 225 picture comparisons still match
 - [x] `tools/tina4pascal test` on macOS, with `interact`, `sse`, `sse_post` and `textedit` now in the list
 - [x] CI builds the starter's window on Linux and runs it, headless and live
 
@@ -38,5 +42,12 @@ arrives, keep its place in a list that grows, and take a file or a camera pictur
 - [x] The box being dragged was used after a layout had freed it
 - [x] The Mac window drew only for tick answer 1, so what asked for 2 stood still
 - [x] Linux had no keyboard, no wheel, and no timers between events
+- [x] A long list in a column of set height pushed what is under it off the page, where the list should give way and scroll
+- [x] Margins in a row of flex items were not counted, so the last one hung over the edge
+- [x] A flex item wrapping one padded block was measured without the padding, and got squashed
+- [x] Lines under one another in a flex item were measured as if they stood in a row, so it came out too wide
+- [x] A picture given only a height had no width inside a flex item
+- [x] A field lost its caret when any other part of the page was replaced
+- [x] A tap on a link inside `user-select: text` was taken for the start of a selection, and did nothing
 
 ## Status: Complete

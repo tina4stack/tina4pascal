@@ -231,12 +231,13 @@ var sl: TStringList; i, k: Integer; line, cmd, rest: string;
       Halt(3);
     end;
   end;
-var tx, ty, tw, th: Single;
+var tx, ty, tw, th: Single; limit: Integer;
 begin
   if not FileExists(Path) then Exit;
   sl := TStringList.Create;
   try
     sl.LoadFromFile(Path);
+    limit := 60000;
     Render();                                   // initial frame
     for i := 0 to sl.Count - 1 do
     begin
@@ -280,10 +281,11 @@ begin
         TinaTouch(0, tx + tw / 2, ty + th / 2); TinaTouch(1, tx + tw / 2, ty + th / 2); Render();
       end
       else if cmd = 'wait' then Live(StrToIntDef(Arg(1), 0), '', '')
+      else if cmd = 'limit' then limit := StrToIntDef(Arg(1), limit)   // how long an until waits
       else if cmd = 'until' then
       begin
         rest := Trim(Copy(line, 7, MaxInt)); k := Pos(' ', rest + ' ');
-        Live(60000, Copy(rest, 1, k - 1), Trim(Copy(rest, k + 1, MaxInt)));
+        Live(limit, Copy(rest, 1, k - 1), Trim(Copy(rest, k + 1, MaxInt)));
         Render();
       end;
     end;

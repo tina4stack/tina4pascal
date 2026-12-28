@@ -2,7 +2,7 @@ program test_app_layout;
 { The layout of an ordinary app window: a bar on top, a list that scrolls in what is left, a field that keeps the
   caret while other parts of the page change. }
 {$mode delphi}{$H+}
-uses SysUtils, Math, Tina4RenderBackend, Tina4RasterCanvas, Tina4Interact, Tina4Builtins;
+uses SysUtils, Math, Tina4RenderBackend, Tina4RasterCanvas, Tina4Interact, Tina4Events, Tina4Builtins;
 var Fails: Integer = 0; Total: Integer = 0; x, y, w, h, x2, y2, w2, h2: Single; s: string; i: Integer;
 
 procedure Check(Cond: Boolean; const Msg: string);
@@ -10,6 +10,8 @@ begin
   Inc(Total);
   if Cond then WriteLn('  ok   ', Msg) else begin WriteLn('  FAIL ', Msg); Inc(Fails); end;
 end;
+var Taps: Integer = 0;
+procedure Tapped(const A: string); begin Inc(Taps); end;
 procedure Frame; begin TinaFrame(600, 400, 1); end;
 
 begin
@@ -34,6 +36,23 @@ begin
   Check(Abs(h - (300 - 10 - h2)) < 1, 'the list takes what is left and no more');
   TinaScrollToEnd('list'); Frame;
   Check(Abs(TinaScrollTop('list') - (1200 - h)) < 1, 'and its rows scroll to the last one');
+
+  TinaSetViewHtml('g', ''); TinaSetViewHtml('z', '<img id="pic" src="nothing.png" style="height:36px">'); Frame;
+  TinaRectOf('pic', x, y, w, h);
+  Check((h = 36) and (w > 10), 'a picture given only a height has a width too');
+  TinaSetViewHtml('z', '<div>One line</div><div><div>and another one</div></div>'); Frame;
+  TinaRectOf('z', x, y, w, h);
+  Check(Abs(w - 20 - TTina4RasterCanvas.Create(1, 1).MeasureText('and another one', 16, []).Width) < 2, 'lines under one another make it as wide as the widest');
+  TinaSetViewHtml('z', 'Last'); Frame;
+
+  RegisterAction('t.tapped', Tapped);
+  TinaSetViewHtml('z', '<div style="user-select:text"><div id="tap" onclick="t.tapped()">Tap me</div></div>'); Frame;
+  TinaRectOf('tap', x, y, w, h);
+  TinaTouch(0, x + 5, y + 5); TinaTouch(1, x + 5, y + 5);
+  Check(Taps = 1, 'a tap on a link inside text that can be selected is a tap');
+  TinaTouch(0, x + 2, y + 5); TinaTouch(2, x + 40, y + 5); TinaTouch(1, x + 40, y + 5);
+  Check(Taps = 1, 'and a drag over it selects');
+  TinaSetViewHtml('z', 'Last'); Frame;
 
   TinaFocus('msg'); TinaInsert('ab');
   TinaSetViewHtml('list', '<div>other</div>');
