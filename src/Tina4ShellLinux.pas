@@ -104,7 +104,7 @@ implementation
 {$linklib X11}
 
 uses
-  base64, md5, FPImage, FPReadPNG, FPReadJPEG, FPReadBMP,
+  Math, base64, md5, FPImage, FPReadPNG, FPReadJPEG, FPReadBMP,
   Types, freetypehdyn, freetype;   // scalable, Unicode, anti-aliased text
 
 type
@@ -619,7 +619,7 @@ end;
 { The four corners of a rounded rect, R pixels square, smoothed at the edge. Thick = 0 fills them, else they are
   an arc that thick. Only the corners are read back from the server; the rest is plain fills. }
 procedure TX11Canvas.RoundCorners(x, y, w, h, r, Thick: cint; Color: TTina4Color);
-var k, x0, y0, x1, y1, i, j: cint; cx, cy, d, cover, sa, sr, sg, sb: Single; img: PXImage;
+var k, x0, y0, x1, y1, i, j: cint; cx, cy, d, cover, hole, sa, sr, sg, sb: Single; img: PXImage;
 begin
   sa := ((Color shr 24) and $FF) / 255; if sa <= 0 then sa := 1;
   sr := ((Color shr 16) and $FF) / 255; sg := ((Color shr 8) and $FF) / 255; sb := (Color and $FF) / 255;
@@ -639,7 +639,8 @@ begin
         d := Sqrt(Sqr(x0 + i + 0.5 - cx) + Sqr(y0 + j + 0.5 - cy));
         cover := r + 0.5 - d;
         if cover > 1 then cover := 1;
-        if (Thick > 0) and (r - Thick + 0.5 - d > 0) then cover := cover - Min(1, r - Thick + 0.5 - d);
+        hole := 0; if Thick > 0 then hole := EnsureRange(r - Thick + 0.5 - d, 0, 1);
+        cover := cover - hole;
         cover := cover * sa;
         if cover > 0 then SetPx(img, i, j, BlendRGB(GetPx(img, i, j), sr * cover, sg * cover, sb * cover, cover, ''));
       end;
