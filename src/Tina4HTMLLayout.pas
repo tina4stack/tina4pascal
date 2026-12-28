@@ -124,6 +124,11 @@ type
     function MakeRubyBox(Tag: THTMLTag; const St: TComputedStyle): TLayoutBox;
     function MakeInlineContainer(Tag: THTMLTag; const St: TComputedStyle;
       AvailW: Single): TLayoutBox;
+    { Text with inline elements in it (<b>, <span>, ...) and nothing else: its
+      parts can differ in font, so it can't be measured as one run. }
+    function IsMixedInlineText(Tag: THTMLTag; const St: TComputedStyle): Boolean;
+    { The width of Tag's content laid out without wrapping, edges not included. }
+    function MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
     function MakeContainerBox(Tag: THTMLTag; const ParentStyle: TComputedStyle;
       AvailW: Single; const d: string; ForceH: Single = -1): TLayoutBox;
     { A replaced element (img/svg/qrcode) used directly as a block or flex
@@ -363,6 +368,12 @@ begin
   else if LengthPct(V, pct) then Result := Avail * pct / 100
   else Result := -1; // auto / fit-content
 end;
+
+const
+  { A box sized to its text loses a little to single-precision rounding when its
+    edges are added and taken off again. A line may run over by this much (px)
+    before a word wraps; it is the smallest step browsers lay out in. }
+  LINE_FIT_SLACK = 1 / 64;
 
 function IsFormControlTag(const Name: string): Boolean;
 begin
@@ -2687,6 +2698,49 @@ begin
   Result.H := usedH + edgeT + edgeB;
 end;
 
+function TLayoutEngine.IsMixedInlineText(Tag: THTMLTag; const St: TComputedStyle): Boolean;
+
+  function HasElementChild(T: THTMLTag): Boolean;
+  var k: THTMLTag;
+  begin
+    Result := False;
+    for k in T.Children do if not IsTextNode(k) then Exit(True);
+  end;
+
+var c: THTMLTag; cs: TComputedStyle;
+begin
+  Result := False;
+  for c in Tag.Children do
+  begin
+    if IsTextNode(c) then Continue;
+    if IsFormControlTag(c.TagName) or SameText(c.TagName, 'img') or
+       SameText(c.TagName, 'svg') or SameText(c.TagName, 'qrcode') then Exit(False);
+    cs := TComputedStyle.ForTag(c, St, FSheet);
+    if not SameText(cs.Display, 'inline') then Exit(False);
+    if HasElementChild(c) and not IsMixedInlineText(c, cs) then Exit(False);
+    Result := True;
+  end;
+end;
+
+function TLayoutEngine.MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
+var box: TLayoutBox; savedFloats: array of TFloatBand; i: Integer; one: TComputedStyle;
+begin
+  // floats around the item must not narrow a measuring pass
+  SetLength(savedFloats, Length(FFloats));
+  for i := 0 to High(FFloats) do savedFloats[i] := FFloats[i];
+  SetLength(FFloats, 0);
+  one := St;
+  one.ExplicitWidth := -1;
+  box := MakeInlineContainer(Tag, one, 100000);
+  try
+    Result := box.NaturalW;
+  finally
+    box.Free;
+    SetLength(FFloats, Length(savedFloats));
+    for i := 0 to High(savedFloats) do FFloats[i] := savedFloats[i];
+  end;
+end;
+
 { Build a flex/grid item box that is ITSELF a flex/grid container, so its own
   display is honoured (a card in a grid still centres its label). LayoutFlex/Grid
   create + parent the box themselves, so we catch it under a throwaway parent and
@@ -3041,6 +3095,8 @@ begin
           end;
           if intrinsicW >= 0 then
             baseW[i] := intrinsicW + cs.Padding.Horz + cs.BorderWidths.Horz
+          else if IsMixedInlineText(itemTags[i], cs) then
+            baseW[i] := MaxContentW(itemTags[i], cs) + cs.Padding.Horz + cs.BorderWidths.Horz
           else
           begin
             sb := TStringBuilder.Create;
@@ -5344,7 +5400,8 @@ var
         if firstInlineLine and (ParentStyle.TextIndent <> 0) and
            (ParentStyle.TextAlign = TTextAlign.Leading) then
           lineW := lineW - ParentStyle.TextIndent;
-        if (not noWrapFlow) and (lineItems.Count > 0) and (curW + spaceW + it.W > lineW) then
+        if (not noWrapFlow) and (lineItems.Count > 0) and
+           (curW + spaceW + it.W > lineW + LINE_FIT_SLACK) then
         begin
           // A trailing margin-left spacer (synthetic: no box, no text, zero
           // height, positive width) belongs to THIS wrapping item — carry it to
