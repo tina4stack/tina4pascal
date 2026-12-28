@@ -8,7 +8,7 @@ program test_d2d_lines;
 uses Windows, SysUtils, Tina4RenderBackend, Tina4ShellWinD2D;
 
 const
-  SIZE = 200; WHITE_ = $FFFFFFFF; BLACK_ = $FF000000;
+  SIZE = 200; WHITE_ = TTina4Color($FFFFFFFF); BLACK_ = TTina4Color($FF000000);
 
 var
   wnd: HWND; failed: Integer = 0;
@@ -25,19 +25,34 @@ begin
   while PeekMessageW(m, 0, 0, 0, PM_REMOVE) do begin TranslateMessage(m); DispatchMessageW(m); end;
 end;
 
-{ dark pixels in a part of the window, as the desktop shows them }
+var
+  seen: array[0..SIZE - 1, 0..SIZE - 1] of Cardinal;
+
+{ The window as the desktop shows it, in one copy: asking for single pixels takes a
+  refresh of the screen each. }
+procedure Look;
+var dc, mem: HDC; bmp: HBITMAP; old: HGDIOBJ; info: BITMAPINFO;
+begin
+  FillChar(info, SizeOf(info), 0);
+  info.bmiHeader.biSize := SizeOf(info.bmiHeader);
+  info.bmiHeader.biWidth := SIZE; info.bmiHeader.biHeight := -SIZE;
+  info.bmiHeader.biPlanes := 1; info.bmiHeader.biBitCount := 32;
+  dc := GetDC(0); mem := CreateCompatibleDC(dc); bmp := CreateCompatibleBitmap(dc, SIZE, SIZE);
+  old := SelectObject(mem, bmp);
+  BitBlt(mem, 0, 0, SIZE, SIZE, dc, 100, 100, SRCCOPY);
+  SelectObject(mem, old);
+  GetDIBits(dc, bmp, 0, SIZE, @seen, info, DIB_RGB_COLORS);
+  DeleteObject(bmp); DeleteDC(mem); ReleaseDC(0, dc);
+end;
+
+{ dark pixels in a part of it }
 function Dark(X0, Y0, X1, Y1: Integer): Integer;
-var dc: HDC; x, y: Integer; c: COLORREF;
+var x, y: Integer;
 begin
   Result := 0;
-  dc := GetDC(0);
   for y := Y0 to Y1 - 1 do
     for x := X0 to X1 - 1 do
-    begin
-      c := GetPixel(dc, 100 + x, 100 + y);
-      if (c <> CLR_INVALID) and (GetRValue(c) < 100) then Inc(Result);
-    end;
-  ReleaseDC(0, dc);
+      if (seen[y, x] and $FF) < 100 then Inc(Result);
 end;
 
 procedure Check(const What: string; Got, Low, High: Integer);
@@ -68,6 +83,7 @@ begin
     cv.EndFrame;
     Pump; Sleep(50);
   end;
+  Look;
   Check('the window can be read back', Dark(20, 20, 60, 60), 1500, 1600);
   if failed > 0 then Halt(1);
   Check('a line is where it was drawn', Dark(20, 130, 80, 150), 200, 320);

@@ -66,6 +66,7 @@ jobs:
 
       - name: Lines in a real window (Direct2D)
         shell: pwsh
+        timeout-minutes: 5
         run: |
           New-Item -ItemType Directory -Force build\win | Out-Null
           fpc -Mdelphi -Fusrc -FUbuild\win -FEbuild\win tests\test_d2d_lines.pas | Select-String "Error|Fatal|lines compiled"
