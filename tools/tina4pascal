@@ -1761,8 +1761,8 @@ cmd_test() {
   for t in dom keyframe_anim resizedom sparkstress highlight codearea codefold flexrebuild includes qr svg svg_currentcolor picture canvas_arcto canvas_text hover_ancestors small_percent margin_auto flex_label_width services http docs frond pseudo media webp pdf scanner barcode crypto auth rbacui authflow secrets ssoflow share_items location purchases bundle_paths iframe; do
     [ -f "$ROOT/tests/test_$t.pas" ] || continue
     o="$BUILD/test/$t"; mkdir -p "$o"
-    "$FPC" -Mdelphi -Fu"$SRC" -FE"$o" -FU"$o" "$ROOT/tests/test_$t.pas" >/dev/null 2>&1 \
-      || { bad "test_$t build failed"; fail=1; continue; }
+    "$FPC" -Mdelphi -Fu"$SRC" -FE"$o" -FU"$o" "$ROOT/tests/test_$t.pas" >"$o/build.log" 2>&1 \
+      || { bad "test_$t build failed"; grep -E "(Error|Fatal):|^ld|ndefined" "$o/build.log" | head -5; fail=1; continue; }
     if "$o/test_$t" >/dev/null 2>&1; then ok "test_$t"; else bad "test_$t FAILED"; fail=1; fi
   done
   [ "$fail" -eq 0 ] && ok "all suites pass" || die "some suites failed"
