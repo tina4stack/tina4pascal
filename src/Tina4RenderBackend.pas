@@ -220,6 +220,7 @@ type
 const
   TK_NONE = 0; TK_RETURN = 1; TK_BACKSPACE = 2; TK_TAB = 3; TK_ESCAPE = 4;
   TK_LEFT = 5; TK_RIGHT = 6; TK_UP = 7; TK_DOWN = 8; TK_DELETE = 9;
+  TK_HOME = 10; TK_END = 11;
 
 type
   { OS pointer shapes a shell can show for the CSS `cursor` property. Desktop
@@ -347,6 +348,18 @@ type
 procedure Tina4SetClipboardHandler(P: TTina4ClipboardProc);
 function Tina4SetClipboard(const Text: string): Boolean;
 
+type
+  { Hooks to the shell's own dialogs and camera, for app code that has no shell
+    reference. Each returns '' / nil when there is none, or it was cancelled. }
+  TTina4PickProc  = function: string;
+  TTina4FrameProc = function(const ElementId: string): TBytes;
+
+procedure Tina4SetPickFileHandler(P: TTina4PickProc);
+function Tina4PickFile: string;                                // the chosen file's whole path
+{ The newest picture from a live <camera-view id=ElementId>, as JPEG bytes. }
+procedure Tina4SetCameraFrameHandler(P: TTina4FrameProc);
+function Tina4CameraFrame(const ElementId: string): TBytes;
+
 { Remote-push registration: the shell hands the OS device token (APNs on iOS,
   Firebase Cloud Messaging (FCM) on Android) to the core, which forwards it to
   whatever the app wired - typically a POST to the Tina4 backend so the server
@@ -456,6 +469,30 @@ function Tina4SetClipboard(const Text: string): Boolean;
 begin
   Result := Assigned(GClipboardHook) and (Text <> '');
   if Result then GClipboardHook(Text);
+end;
+
+var
+  GPickHook: TTina4PickProc = nil;
+  GFrameHook: TTina4FrameProc = nil;
+
+procedure Tina4SetPickFileHandler(P: TTina4PickProc);
+begin
+  GPickHook := P;
+end;
+
+function Tina4PickFile: string;
+begin
+  if Assigned(GPickHook) then Result := GPickHook() else Result := '';
+end;
+
+procedure Tina4SetCameraFrameHandler(P: TTina4FrameProc);
+begin
+  GFrameHook := P;
+end;
+
+function Tina4CameraFrame(const ElementId: string): TBytes;
+begin
+  if Assigned(GFrameHook) then Result := GFrameHook(ElementId) else Result := nil;
 end;
 
 procedure Tina4SetPushTokenHandler(P: TTina4PushProc);

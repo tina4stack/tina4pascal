@@ -6,6 +6,7 @@ unit Tina4ShellCocoa;
 
 {$mode delphi}{$H+}
 {$modeswitch objectivec1}
+{$modeswitch cvar}   // external variables (the main dispatch queue)
 
 interface
 
@@ -134,6 +135,7 @@ type
     procedure Invalidate; override;
     procedure Run; override;
     procedure Quit; override;
+    procedure InstallMenu(const Title: string);   // About-less app menu: Hide, Quit; Window: Minimise, Close
     procedure SetTitle(const Title: string); override;
     { Set the Dock / app-switcher icon from a PNG (no-op if the file is missing). }
     procedure SetAppIcon(const Path: string);
@@ -144,6 +146,10 @@ type
     function PickFile: string; override;
     function PickFolder: string; override;
     function CaptureCamera: string; override;
+    { The live camera behind a <camera-view> (its preview appears by itself while
+      the element is on the page). nil until the camera runs and the person has
+      allowed it. }
+    function GrabCameraFrame(const ElementId: string): TBytes; override;
     function StartAudioCapture: Boolean; override;
     function StopAudioCapture: string; override;
     function StartAudioMeter: Boolean; override;
@@ -193,7 +199,39 @@ type
     procedure stopLoading; message 'stopLoading';
   end;
 
+  { a <camera-view>: AVFoundation hands every frame here; the newest is kept, and
+    made into a JPEG only when somebody asks for it }
+  TCameraEye = objcclass(NSObject)
+  public
+    Latest: Pointer;        // CVImageBufferRef, retained
+    procedure captureOutput_didOutput(output: AVCaptureOutput; buffer: Pointer;
+      connection: AVCaptureConnection); message 'captureOutput:didOutputSampleBuffer:fromConnection:';
+    procedure dealloc; override;
+  end;
+
+  AVCaptureDeviceAsked = objccategory external (AVCaptureDevice)    // 10.14; newer than the binding
+    class function authorizationStatusForMediaType(kind: NSString): NSInteger;
+      message 'authorizationStatusForMediaType:';
+  end;
+
+  { the two selectors that turn a camera frame into a bitmap (CoreImage has no
+    compiled FPC unit) }
+  TCamImage = objcclass external name 'CIImage' (NSObject)
+    class function imageWithCVImageBuffer(buffer: Pointer): id; message 'imageWithCVImageBuffer:';
+  end;
+  NSBitmapFromCI = objccategory external (NSBitmapImageRep)
+    function initWithCamImage(image: TCamImage): id; message 'initWithCIImage:';
+  end;
+
 {$linkframework WebKit}
+{$linkframework CoreMedia}
+{$linkframework CoreVideo}
+{$linkframework QuartzCore}
+
+function CMSampleBufferGetImageBuffer(buffer: Pointer): Pointer; cdecl; external name 'CMSampleBufferGetImageBuffer';
+function CVBufferRetain(buffer: Pointer): Pointer; cdecl; external name 'CVBufferRetain';
+procedure CVBufferRelease(buffer: Pointer); cdecl; external name 'CVBufferRelease';
+var _dispatch_main_q: Pointer; external name '__dispatch_main_q';   // the main queue is this symbol's address
 
 var
   { @font-face aliases: CSS family (lowercased) -> the font's real registered
@@ -1502,6 +1540,111 @@ begin
   end;
 end;
 
+var
+  GCamSession: AVCaptureSession = nil;   // one camera at a time
+  GCamEye: TCameraEye = nil;
+  GCamView: NSView = nil;
+  GCamId: string = '';
+  GCamTried: string = '';                // asked and there was none: not again until the element goes
+
+procedure TCameraEye.captureOutput_didOutput(output: AVCaptureOutput; buffer: Pointer;
+  connection: AVCaptureConnection);
+var img: Pointer;
+begin
+  img := CMSampleBufferGetImageBuffer(buffer);
+  if img = nil then Exit;
+  CVBufferRetain(img);
+  if Latest <> nil then CVBufferRelease(Latest);
+  Latest := img;
+end;
+
+procedure TCameraEye.dealloc;
+begin
+  if Latest <> nil then CVBufferRelease(Latest);
+  inherited dealloc;
+end;
+
+procedure StopCocoaCamera;
+begin
+  if GCamSession <> nil then begin GCamSession.stopRunning; GCamSession.release; GCamSession := nil; end;
+  if GCamView <> nil then begin GCamView.removeFromSuperview; GCamView.release; GCamView := nil; end;
+  if GCamEye <> nil then begin GCamEye.release; GCamEye := nil; end;
+  GCamId := '';
+end;
+
+{ Start the camera and put its preview over the element's box. The first time,
+  macOS asks the person; a bundled app MUST say why in Info.plist
+  (NSCameraUsageDescription) or the OS ends it. }
+procedure StartCocoaCamera(host: NSView; const Id: string; Box: NSRect);
+var dev: AVCaptureDevice; input: AVCaptureDeviceInput; output: AVCaptureVideoDataOutput;
+    layer: AVCaptureVideoPreviewLayer; err: NSErrorPtr;
+begin
+  GCamTried := Id;
+  dev := AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo);
+  if dev = nil then Exit;
+  err := nil;
+  input := AVCaptureDeviceInput.deviceInputWithDevice_error(dev, err);
+  if input = nil then Exit;                          // refused, or in use
+  GCamSession := AVCaptureSession.alloc.init;
+  if not GCamSession.canAddInput(input) then begin StopCocoaCamera; Exit; end;
+  GCamSession.addInput(input);
+  GCamEye := TCameraEye.alloc.init;
+  output := AVCaptureVideoDataOutput.alloc.init;
+  output.setAlwaysDiscardsLateVideoFrames(True);
+  output.setSampleBufferDelegate_queue(AVCaptureVideoDataOutputSampleBufferDelegateProtocol(GCamEye), @_dispatch_main_q);
+  if GCamSession.canAddOutput(output) then GCamSession.addOutput(output);
+  output.release;
+  GCamView := NSView(NSView.alloc).initWithFrame(Box);
+  layer := AVCaptureVideoPreviewLayer.layerWithSession(GCamSession);
+  layer.setVideoGravity(AVLayerVideoGravityResizeAspectFill);
+  GCamView.setLayer(layer);
+  GCamView.setWantsLayer(True);
+  host.addSubview(GCamView);
+  GCamId := Id;
+  GCamSession.startRunning;
+end;
+
+procedure SyncCocoaCamera(host: NSView);
+var i: Integer; x, y, w, h: Single; id: string; found: Boolean;
+begin
+  found := False;
+  for i := 0 to TinaEmbedCount - 1 do
+  begin
+    if TinaEmbedKind(i) <> 4 then Continue;          // 4 = <camera-view>
+    TinaEmbedRect(i, x, y, w, h);
+    if (w <= 0) or (h <= 0) then Continue;
+    found := True;
+    id := TinaEmbedSrc(i); if id = '' then id := 'camera';
+    if (GCamView <> nil) and (id <> GCamId) then StopCocoaCamera;
+    if GCamView <> nil then GCamView.setFrame(NSMakeRect(x, y, w, h))
+    else if GCamTried <> id then StartCocoaCamera(host, id, NSMakeRect(x, y, w, h));
+    Break;
+  end;
+  if not found then begin GCamTried := ''; if GCamView <> nil then StopCocoaCamera; end;
+end;
+
+function TCocoaShell.GrabCameraFrame(const ElementId: string): TBytes;
+var rep: NSBitmapImageRep; data: NSData; pool: NSAutoreleasePool;
+begin
+  Result := nil;
+  if (GCamEye = nil) or (GCamEye.Latest = nil) or (ElementId <> GCamId) then Exit;
+  if NSClassFromString(NSSTR('AVCapturePhotoOutput')) <> nil then      // before the person says yes the frames are black
+    if AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo) <> 3 then Exit;
+  pool := NSAutoreleasePool.alloc.init;
+  rep := NSBitmapImageRep(NSBitmapImageRep.alloc).initWithCamImage(TCamImage.imageWithCVImageBuffer(GCamEye.Latest));
+  if rep <> nil then
+  begin
+    data := rep.representationUsingType_properties(NSJPEGFileType, nil);
+    if (data <> nil) and (data.length > 0) then
+    begin
+      SetLength(Result, data.length);
+      Move(data.bytes^, Result[0], data.length);
+    end;
+    rep.release;
+  end;
+  pool.drain;
+end;
+
 procedure TTina4View.drawRect(dirtyRect: NSRect);
 var path: string;
 begin
@@ -1520,6 +1663,7 @@ begin
   begin
     SyncCocoaVideos(self);
     SyncCocoaWebViews(self);   // native <iframe> overlays (the OS web view)
+    if (shell <> nil) and not shell.Headless then SyncCocoaCamera(self);   // <camera-view>
   end;
 end;
 
@@ -1564,8 +1708,11 @@ var
   chars: string;
   code: Integer;
   ns: NSString;
+  cmd: Boolean;
 begin
-  ns := event.charactersIgnoringModifiers;
+  cmd := (event.modifierFlags and NSCommandKeyMask) <> 0;
+  // what the keys type (Option makes letters of its own); for Cmd+letter, the letter
+  if cmd then ns := event.charactersIgnoringModifiers else ns := event.characters;
   if (ns <> nil) and (ns.length > 0) then chars := string(ns.UTF8String) else chars := '';
   // Cmd+C copies the current text selection to the pasteboard (via the hook)
   if ((event.modifierFlags and NSCommandKeyMask) <> 0) and (LowerCase(chars) = 'c') then
@@ -1579,7 +1726,24 @@ begin
     if TinaSelectAll and (shell <> nil) then shell.Invalidate;
     Exit;
   end;
+  // Cmd+V types what is on the pasteboard, at the caret
+  if cmd and (LowerCase(chars) = 'v') then
+  begin
+    ns := NSPasteboard.generalPasteboard.stringForType(NSPasteboardTypeString);
+    if ns <> nil then TinaInsert(string(ns.UTF8String));
+    if shell <> nil then shell.Invalidate;
+    Exit;
+  end;
+  // Shift+Enter is a new line even where Enter sends
+  if (event.keyCode in [36, 76]) and ((event.modifierFlags and NSShiftKeyMask) <> 0) then
+  begin
+    TinaKey(13);
+    if shell <> nil then shell.Invalidate;
+    Exit;
+  end;
   case event.keyCode of
+    115:    code := TK_HOME;
+    119:    code := TK_END;
     36, 76: code := TK_RETURN;
     51:     code := TK_BACKSPACE;
     48:     code := TK_TAB;
@@ -1592,7 +1756,11 @@ begin
   else
     code := TK_NONE;
   end;
-  if code <> TK_NONE then chars := '';
+  if cmd and (code = TK_LEFT) then code := TK_HOME;
+  if cmd and (code = TK_RIGHT) then code := TK_END;
+  if code <> TK_NONE then chars := ''
+  else if cmd or ((chars <> '') and ((chars[1] < ' ') or (Pos(#$EF#$9C, chars) = 1))) then
+    Exit;    // an unused shortcut, a control key, or a function key (U+F700..F73F)
   if (shell <> nil) and Assigned(shell.OnKeyDown) then
     shell.OnKeyDown(chars, code);
   // deliberately not calling inherited: avoids the system beep
@@ -1670,6 +1838,30 @@ begin
     NSApp.activateIgnoringOtherApps(True);
   end;
   pool.drain;
+end;
+
+procedure TCocoaShell.InstallMenu(const Title: string);
+var bar, menu: NSMenu; item: NSMenuItem;
+
+  function Add(Into: NSMenu; const Name, Key: string; Action: SEL): NSMenuItem;
+  begin
+    Result := NSMenuItem(NSMenuItem.alloc).initWithTitle_action_keyEquivalent(NSStr(Name), Action, NSStr(Key));
+    Into.addItem(Result); Result.release;
+  end;
+
+begin
+  bar := NSMenu(NSMenu.alloc).initWithTitle(NSStr(''));
+  item := Add(bar, Title, '', nil);
+  menu := NSMenu(NSMenu.alloc).initWithTitle(NSStr(Title));
+  Add(menu, 'Hide ' + Title, 'h', objcselector('hide:'));
+  Add(menu, 'Quit ' + Title, 'q', objcselector('terminate:'));
+  item.setSubmenu(menu); menu.release;
+  item := Add(bar, 'Window', '', nil);
+  menu := NSMenu(NSMenu.alloc).initWithTitle(NSStr('Window'));
+  Add(menu, 'Minimise', 'm', objcselector('performMiniaturize:'));
+  Add(menu, 'Close', 'w', objcselector('performClose:'));
+  item.setSubmenu(menu); menu.release;
+  NSApp.setMainMenu(bar); bar.release;
 end;
 
 procedure TCocoaShell.Snapshot(const Path: string);

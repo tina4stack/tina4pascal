@@ -1,0 +1,117 @@
+program test_textedit;
+{ Writing in a field the way a person does: accents, arrows, paste, Enter, a
+  line that wraps. And a scrolled list stays where it was when the page changes. }
+{$mode delphi}{$H+}
+uses SysUtils, fpjson, jsonparser, Tina4RenderBackend, Tina4RasterCanvas, Tina4Events, Tina4Interact, Tina4Builtins;
+
+const E2 = #$C3#$A9;   // é
+var Fails: Integer = 0; Total: Integer = 0; Sent: string = ''; Edits: Integer = 0; Ticks: Integer = 0;
+    Canvas: TTina4RasterCanvas; x, y, w, h, top: Single; i: Integer; s: string;
+
+procedure Check(Cond: Boolean; const Msg: string);
+begin
+  Inc(Total);
+  if Cond then WriteLn('  ok   ', Msg) else begin WriteLn('  FAIL ', Msg); Inc(Fails); end;
+end;
+procedure Send(const Args: string); begin Sent := Sent + '<' + TinaAttr('msg', 'value') + '>'; end;
+procedure Edited(const Args: string); begin Inc(Edits); end;
+function Tick: Boolean; begin Inc(Ticks); Result := Ticks = 2; end;
+function Picker: string; begin Result := '/tmp/a file.txt'; end;
+procedure Frame; begin TinaFrame(400, 300, 1); end;
+procedure TapAt(px, py: Single); begin TinaTouch(0, px, py); TinaTouch(1, px, py); Frame; end;
+procedure TapId(const Id: string);
+begin Check(TinaRectOf(Id, x, y, w, h), Id + ' is on the page'); TapAt(x + w - 6, y + h / 2); end;
+
+begin
+  Canvas := TTina4RasterCanvas.Create(400, 300);
+  TinaInit(Canvas);
+  RegisterAction('send', Send); RegisterAction('edited', Edited);
+  TinaSetHtml('<body style="margin:0;font-size:16px">' +
+    '<input id="msg" onenter="send()" oninput="edited()" style="display:block;width:200px">' +
+    '<textarea id="area" rows="3" onenter="send()" style="display:block;width:200px"></textarea>' +
+    '<div id="list" style="height:60px;overflow:auto"><div id="in"><div style="height:400px">rows</div></div></div>' +
+    '<p id="other">x</p></body>');
+  Frame;
+
+  TapId('msg');
+  TinaInsert('caf' + E2);
+  Check(TinaAttr('msg', 'value') = 'caf' + E2, 'text goes in whole');
+  Check(Edits = 1, 'and is one edit, not one a byte');
+  TinaKey(8);
+  Check(TinaAttr('msg', 'value') = 'caf', 'backspace takes a whole letter');
+  TinaInsert(E2 + 's');
+  TinaCaret(tcmLeft); TinaCaret(tcmLeft); TinaKey(8);
+  Check(TinaAttr('msg', 'value') = 'ca' + E2 + 's', 'the arrows move over letters, and backspace works there');
+  TinaKey(127);
+  Check(TinaAttr('msg', 'value') = 'cas', 'delete takes the letter after');
+  TinaCaret(tcmHome); TinaInsert('1'); TinaCaret(tcmEnd); TinaKey(Ord('9'));
+  Check(TinaAttr('msg', 'value') = '1cas9', 'start and end of the line');
+  TinaCaret(tcmRight); TinaCaret(tcmRight); TinaKey(127);
+  Check(TinaAttr('msg', 'value') = '1cas9', 'nothing past the end');
+  TinaCaret(tcmHome); TinaCaret(tcmLeft); TinaKey(8);
+  Check(TinaAttr('msg', 'value') = '1cas9', 'nothing before the start');
+  TinaKey(10);
+  Check((Sent = '<1cas9>') and (TinaAttr('msg', 'value') = '1cas9'), 'Enter calls onenter');
+  TinaInsert('a'#13#10'b'#9'c');
+  Check(TinaAttr('msg', 'value') = 'a b c1cas9', 'a one-line field keeps pasted lines on its line');
+
+  // a click puts the caret under the pointer
+  TinaSetValue('msg', 'WWWWWWWW'); Frame;
+  TinaRectOf('msg', x, y, w, h);
+  TapAt(x + 1, y + h / 2); TinaInsert('i');
+  Check(TinaAttr('msg', 'value') = 'iWWWWWWWW', 'a click at the front writes at the front');
+
+  // a long line in a one-line field: the end is in view while writing there
+  TinaSetValue('msg', StringOfChar('W', 60)); TinaCaret(tcmEnd); Frame;
+  TapAt(x + w - 8, y + h / 2); TinaInsert('i');
+  Check(Copy(TinaAttr('msg', 'value'), 55, 99) = 'WWWWWWi', 'a long line follows the caret');
+
+  // several lines
+  Sent := '';
+  TapId('area');
+  TinaInsert('one'#10'two');
+  Check(TinaAttr('area', 'value') = 'one'#10'two', 'an area keeps its lines');
+  TinaCaret(tcmUp); TinaInsert('!');
+  Check(TinaAttr('area', 'value') = 'one!'#10'two', 'up goes to the line above');
+  TinaCaret(tcmDown); TinaCaret(tcmHome); TinaInsert('>');
+  Check(TinaAttr('area', 'value') = 'one!'#10'>two', 'down, and the start of that line');
+  TinaKey(10);
+  Check((Sent <> '') and (TinaAttr('area', 'value') = 'one!'#10'>two'), 'Enter sends when the area says so');
+  TinaKey(13);
+  Check(TinaAttr('area', 'value') = 'one!'#10'>'#10'two', 'Shift+Enter makes a line');
+  s := ''; for i := 1 to 40 do s := s + 'word ';
+  TinaSetValue('area', s); TinaCaret(tcmEnd); Frame;
+  Check(TinaLinesOf('area') > 4, 'a long line wraps');
+  TinaCaret(tcmUp); TinaInsert('#');
+  i := Pos('#', TinaAttr('area', 'value'));
+  Check((i > 100) and (i < Length(s)), 'up goes to the wrapped line above');
+
+  TinaRectOf('area', x, y, w, h); top := h; TinaSetAttr('area', 'rows', '6'); TinaRectOf('area', x, y, w, h);
+  Check(h > top + 20, 'the program can give it more lines');
+
+  // a scrolled list
+  TinaRectOf('list', x, y, w, h);
+  TinaScrollBy(x + 5, y + 5, 0, -120); Frame;
+  top := TinaScrollTop('list');
+  Check(top = 120, 'the list scrolls');
+  TinaSetViewHtml('other', 'changed'); Frame;
+  Check(TinaScrollTop('list') = top, 'and stays there when something else changes');
+  TinaSetViewHtml('in', '<div style="height:100px">less</div>'); Frame;
+  Check(Abs(TinaScrollTop('list') - 40) < 0.01, 'a shorter list ends at its end');
+  TinaSetViewHtml('in', '<div style="height:900px">more</div>'); TinaScrollToEnd('list'); Frame;
+  Check(Abs(TinaScrollTop('list') - 840) < 0.01, 'asked to, it goes to its end');
+  Check(TinaAtEnd('list'), 'and says it is there');
+  TinaScrollBy(x + 5, y + 5, 0, 200); Frame;
+  Check(not TinaAtEnd('list'), 'and that it is not, after scrolling up');
+  TinaSetViewHtml('list', '<div id="in">new</div>'); Frame;
+  Check(TinaScrollTop('list') = 0, 'a list that no longer scrolls is at its top');
+
+  // hooks for the program
+  OnAppTick(Tick);
+  Check(not FireAppTick and FireAppTick, 'a tick says when to draw again');
+  Check(Tina4PickFile = '', 'no picker: nothing is chosen');
+  Tina4SetPickFileHandler(Picker);
+  Check(Tina4PickFile = '/tmp/a file.txt', 'a picked file comes back');
+  WriteLn; if Fails = 0 then WriteLn('ALL ', Total, ' PASS') else WriteLn(Fails, ' of ', Total, ' FAILED');
+  Halt(Ord(Fails <> 0));
+end.

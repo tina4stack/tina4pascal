@@ -63,6 +63,8 @@ type
     IsSVG: Boolean;                // <svg> replaced element
     SVGRoot: THTMLTag;             // the <svg> node, painted vector at paint time
     ControlKind: TControlKind;
+    EditStarts: array of Integer;  // <input>/<textarea>: where in the value each run
+                                   // starts (bytes before it), for the caret and clicks
     FoldSpots: array of TFoldSpot; // <codearea> fold-arrow hit targets (box-local)
     Scrollable: Boolean;           // overflow-y auto/scroll with an explicit height
     ScrollTop: Single;
@@ -107,6 +109,8 @@ type
     procedure ComputeDecor(const St: TComputedStyle; var FS: TTina4FontStyles;
       out Lines, Sty: Byte; out Col: TTina4Color; out Th, Off: Single);
     function LineHeightOf(const St: TComputedStyle): Single;
+    procedure WrapEditText(const Txt: string; Width, FontSize: Single;
+      Styles: TTina4FontStyles; Lines: TStringList);
     procedure LayoutChildren(Box: TLayoutBox; Tag: THTMLTag;
       const ParentStyle: TComputedStyle; CX, CY, CW: Single; out UsedH: Single);
     function LayoutBlock(Parent: TLayoutBox; Tag: THTMLTag;
@@ -128,6 +132,10 @@ type
       parts can differ in font, so it can't be measured as one run. }
     function IsMixedInlineText(Tag: THTMLTag; const St: TComputedStyle): Boolean;
     { The width of Tag's content laid out without wrapping, edges not included. }
+    function WrappedEdges(Tag: THTMLTag; const St: TComputedStyle): Single;
+    function PictureW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
+    function StacksBlocks(Tag: THTMLTag; const St: TComputedStyle): Boolean;
+    function StackedW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
     function MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
     function MakeContainerBox(Tag: THTMLTag; const ParentStyle: TComputedStyle;
       AvailW: Single; const d: string; ForceH: Single = -1): TLayoutBox;
@@ -173,6 +181,8 @@ type
     function ResolveContentValue(Tag: THTMLTag; const CV: string): string;
     function ResolveContentFunc(Tag: THTMLTag; const Fn, Arg: string): string;
   public
+    { How many lines a laid-out <textarea>'s text takes, seen or not. }
+    function EditLineCount(Box: TLayoutBox): Integer;
     constructor Create(Canvas: TTina4Canvas; Sheet: TCSSStyleSheet);
     destructor Destroy; override;
     function Build(Root: THTMLTag; ViewportW: Single; ViewportH: Single = 0): TLayoutBox;
@@ -2177,6 +2187,17 @@ begin
 end;
 // PaintModalOverlay is defined after PaintBox/ShiftBoxTree (below).
 
+{ How many bytes of what an <input> SHOWS stand for the first N bytes of its
+  value: the same, but a password shows a 3-byte dot for each. }
+function EditPrefix(Tag: THTMLTag; N: Integer): Integer;
+var len: Integer;
+begin
+  len := Length(Tag.GetAttribute('value'));
+  if N > len then N := len;
+  if N < 0 then N := 0;
+  if SameText(Tag.GetAttribute('type'), 'password') then Result := N * 3 else Result := N;
+end;
+
 { UA fallback chrome for controls the stylesheet didn't style; also the
   focus ring. Shared by MakeControl and RefreshStyles. }
 procedure ApplyControlChrome(var St: TComputedStyle; Kind: TControlKind;
@@ -2453,22 +2474,36 @@ begin
     lines := TStringList.Create;
     try
       txt := StringReplace(txt, #13, '', [rfReplaceAll]);
-      seg := '';
-      for ci := 1 to Length(txt) do
-        if txt[ci] = #10 then begin lines.Add(seg); seg := ''; end
-        else seg := seg + txt[ci];
-      lines.Add(seg);   // final segment (empty if txt ended with a newline)
+      isCode := SameText(Tag.TagName, 'codearea');
+      if isCode then
+      begin
+        seg := '';
+        for ci := 1 to Length(txt) do
+          if txt[ci] = #10 then begin lines.Add(seg); seg := ''; end
+          else seg := seg + txt[ci];
+        lines.Add(seg);   // final segment (empty if txt ended with a newline)
+      end
+      else
+        WrapEditText(txt, Result.W - padH, St.FontSize, FontStylesOf(St), lines);
       // auto-scroll: when the text is taller than the box, show the LAST `rows`
       // lines so the caret line stays visible while typing.
       firstLine := 0;
       if lines.Count > rows then firstLine := lines.Count - rows;
+      if (not isCode) and (firstLine > 0) and Tag.HasAttribute('_caret') then
+      begin
+        // the line being written on is in view, wherever the caret was moved to
+        ci := StrToIntDef(Tag.GetAttribute('_caret'), Length(txt));
+        vi := lines.Count - 1;
+        while (vi > 0) and (PtrInt(lines.Objects[vi]) > ci) do Dec(vi);
+        firstLine := Max(0, Min(firstLine, vi - rows + 1));
+      end;
       // <codearea>: syntax-highlight each line (lang="…"), an optional line-number
       // gutter (line-numbers / linenumbers), and indentation code folding — a ▾/▸
       // arrow beside each foldable line, collapsed ranges hidden with a ⋯ marker.
       // A plain <textarea> is just one flat-coloured run per line.
-      isCode := SameText(Tag.TagName, 'codearea');
       if not isCode then
       begin
+        SetLength(Result.EditStarts, lines.Count - firstLine);
         for i := firstLine to lines.Count - 1 do
         begin
           run.X := St.BorderWidths.Left + St.Padding.Left;
@@ -2478,6 +2513,7 @@ begin
           run.FontWeight := St.FontWeight; run.ShadowColor := 0; run.ShadowDX := 0; run.ShadowDY := 0;
           ComputeDecor(St, run.Styles, run.DecorLines, run.DecorStyle, run.DecorColor, run.DecorThickness, run.DecorOffset);
           run.Text := lines[i];
+          Result.EditStarts[i - firstLine] := PtrInt(lines.Objects[i]);
           Result.Runs.Add(run);
         end;
       end
@@ -2575,11 +2611,82 @@ begin
     run.Y := Max(St.BorderWidths.Top, HalfLeading(Result.H, m));
     if ph <> '' then run.Color := $FF9CA3AF else run.Color := St.Color; run.LetterSpacing := 0;
     if (kind = ckButton) or St.AppearanceNone then    // centre the caption
-      run.X := (Result.W - m.Width) / 2;
+      run.X := (Result.W - m.Width) / 2
+    else if (kind = ckTextInput) and (ph = '') then
+    begin
+      SetLength(Result.EditStarts, 1); Result.EditStarts[0] := 0;
+      if m.Width > Result.W - padH then
+      begin
+        // longer than the field: clip it, and while it is being written in keep
+        // the caret in view
+        Result.MaxScrollX := m.Width - (Result.W - padH);
+        if Tag.IsFocused then
+        begin
+          i := EditPrefix(Tag, StrToIntDef(Tag.GetAttribute('_caret'), MaxInt));
+          run.X := run.X - Max(0, FCanvas.MeasureText(Copy(txt, 1, i), St.FontSize, run.Styles).Width
+                                  + 3 - (Result.W - padH));
+        end;
+      end;
+    end;
     run.FontWeight := St.FontWeight; run.ShadowColor := 0; run.ShadowDX := 0; run.ShadowDY := 0;
     ComputeDecor(St, run.Styles, run.DecorLines, run.DecorStyle, run.DecorColor, run.DecorThickness, run.DecorOffset);
     Result.Runs.Add(run);
   end;
+end;
+
+{ Break a <textarea>'s text into the lines it shows: at its own line ends, and
+  before the word (or, in a word wider than the box, the letter) that does not
+  fit. Each line's Objects[] is the number of bytes of Txt before it. }
+procedure TLayoutEngine.WrapEditText(const Txt: string; Width, FontSize: Single;
+  Styles: TTina4FontStyles; Lines: TStringList);
+var start, i, wordEnd, step: Integer; x, w: Single;
+
+  procedure Cut(Stop: Integer);          // the line is Txt[start..Stop-1]
+  begin
+    Lines.AddObject(Copy(Txt, start, Stop - start), TObject(PtrInt(start - 1)));
+    start := Stop; x := 0;
+  end;
+
+begin
+  start := 1; i := 1; x := 0;
+  while i <= Length(Txt) do
+  begin
+    if Txt[i] = #10 then begin Cut(i); Inc(i); start := i; Continue; end;
+    // a word with the spaces after it
+    wordEnd := i;
+    while (wordEnd <= Length(Txt)) and not (Txt[wordEnd] in [' ', #10]) do Inc(wordEnd);
+    w := FCanvas.MeasureText(Copy(Txt, i, wordEnd - i), FontSize, Styles).Width;
+    if (x > 0) and (x + w > Width) then Cut(i);
+    if w > Width then
+      while i < wordEnd do                // too wide for any line: letter by letter
+      begin
+        step := 1;
+        while (i + step < wordEnd) and ((Ord(Txt[i + step]) and $C0) = $80) do Inc(step);
+        w := FCanvas.MeasureText(Copy(Txt, i, step), FontSize, Styles).Width;
+        if (x > 0) and (x + w > Width) then Cut(i);
+        x := x + w; Inc(i, step);
+      end
+    else
+    begin
+      x := x + w; i := wordEnd;
+    end;
+    while (i <= Length(Txt)) and (Txt[i] = ' ') do
+    begin
+      x := x + FCanvas.MeasureText(' ', FontSize, Styles).Width; Inc(i);
+    end;
+  end;
+  Cut(Length(Txt) + 1);                    // the last line, empty after a final line end
+end;
+
+function TLayoutEngine.EditLineCount(Box: TLayoutBox): Integer;
+var lines: TStringList;
+begin
+  lines := TStringList.Create;
+  try
+    WrapEditText(Box.Tag.GetAttribute('value'), Box.W - Box.Style.Padding.Horz - Box.Style.BorderWidths.Horz,
+      Box.Style.FontSize, FontStylesOf(Box.Style), lines);
+    Result := lines.Count;
+  finally lines.Free; end;
 end;
 
 { Move a laid-out subtree (boxes + runs) by a delta — atomic inline items
@@ -2720,6 +2827,86 @@ begin
     if HasElementChild(c) and not IsMixedInlineText(c, cs) then Exit(False);
     Result := True;
   end;
+end;
+
+{ Content taller than the box is scrolled to, or cut off, rather than let out of it. }
+function ScrollsY(const St: TComputedStyle): Boolean;
+var ov: string;
+begin
+  ov := LowerCase(St.OverflowY); if ov = '' then ov := LowerCase(St.Overflow);
+  Result := (ov = 'auto') or (ov = 'scroll') or (ov = 'hidden');
+end;
+
+{ Padding and borders of the block a flex item merely wraps: <div><div class="button">Go</div></div>. The item is as
+  wide as that block, not as its bare text. }
+function TLayoutEngine.WrappedEdges(Tag: THTMLTag; const St: TComputedStyle): Single;
+var c, only: THTMLTag; cs: TComputedStyle;
+begin
+  Result := 0; only := nil;
+  for c in Tag.Children do
+  begin
+    if IsTextNode(c) then
+    begin
+      if Trim(c.Text) <> '' then Exit;
+      Continue;
+    end;
+    if only <> nil then Exit;
+    only := c;
+  end;
+  if (only = nil) or IsFormControlTag(only.TagName) then Exit;
+  cs := TComputedStyle.ForTag(only, St, FSheet);
+  if SameText(cs.Display, 'none') or SameText(cs.Display, 'inline') or (cs.ExplicitWidth >= 0) then Exit;
+  Result := cs.Padding.Horz + cs.BorderWidths.Horz + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right) + WrappedEdges(only, cs);
+end;
+
+{ Only plain blocks under one another, or list items: the item is as wide as its widest line, not as all of them in a row. }
+function TLayoutEngine.StacksBlocks(Tag: THTMLTag; const St: TComputedStyle): Boolean;
+var c: THTMLTag; n: Integer; d: string;
+begin
+  n := 0;
+  d := LowerCase(St.Display);
+  if (d <> 'block') and (d <> 'list-item') then Exit(False);
+  for c in Tag.Children do
+    if IsTextNode(c) then begin if Trim(c.Text) <> '' then Exit(False); end
+    else
+    begin
+      d := LowerCase(TComputedStyle.ForTag(c, St, FSheet).Display);
+      if IsFormControlTag(c.TagName) then Exit(False);
+      if (d = 'block') or (d = 'list-item') then Inc(n)
+      else Exit(False);
+    end;
+  Result := n > 0;
+end;
+
+function TLayoutEngine.StackedW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
+var c: THTMLTag; cs: TComputedStyle; w: Single;
+begin
+  Result := 0;
+  for c in Tag.Children do
+  begin
+    if IsTextNode(c) then Continue;
+    cs := TComputedStyle.ForTag(c, St, FSheet);
+    w := ResolveSize(cs.ExplicitWidth, CW);
+    if w < 0 then
+      if StacksBlocks(c, cs) then w := StackedW(c, cs, CW)
+      else w := Max(MaxContentW(c, cs), PictureW(c, cs, CW)) + WrappedEdges(c, cs);
+    Result := Max(Result, w + cs.Padding.Horz + cs.BorderWidths.Horz + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right));
+  end;
+end;
+
+{ The widest <img> in a flex item, at the size it will be drawn: from its own pixels, or from a height it was given. }
+function TLayoutEngine.PictureW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
+var c: THTMLTag; b: TLayoutBox;
+begin
+  Result := 0;
+  if SameText(Tag.TagName, 'img') then
+  begin
+    b := MakeReplacedBox(Tag, St, CW);
+    if b <> nil then begin Result := b.W; b.Free; end;
+    Exit;
+  end;
+  for c in Tag.Children do
+    if not IsTextNode(c) then Result := Max(Result, PictureW(c, TComputedStyle.ForTag(c, St, FSheet), CW));
 end;
 
 function TLayoutEngine.MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
@@ -2887,7 +3074,8 @@ var
   txt: string;    // item text for content-width measure (transform + spacing applied)
   autoCount: Integer;
   lineW, lineH, lineFree, lx, lgap, lineY, totalH, flexGap: Single;
-  baseW, growF, shrinkF: array of Single;
+  baseW, growF, shrinkF, natural: array of Single;
+  ov: string; scrollers: Boolean;
   overflowMain, scaledShrink: Single;   // flex-shrink distribution (row, single-line)
   crossFixed: array of Boolean;   // item has an explicit cross-axis size (skip stretch)
   sb: TStringBuilder;
@@ -3099,6 +3287,10 @@ begin
             baseW[i] := MaxContentW(itemTags[i], cs) + cs.Padding.Horz + cs.BorderWidths.Horz
           else
           begin
+            if StacksBlocks(itemTags[i], cs) then
+              baseW[i] := StackedW(itemTags[i], cs, contentW) + cs.Padding.Horz + cs.BorderWidths.Horz
+            else
+            begin
             sb := TStringBuilder.Create;
             try
               CollectInlineText(itemTags[i], sb);
@@ -3115,11 +3307,13 @@ begin
               FCanvas.FontFamily := ''; FCanvas.FontWeight := 0; FCanvas.LetterSpacing := 0;
             finally sb.Free; end;
             // reserve room for any explicitly-sized replaced graphic inside
-            baseW[i] := Max(m.Width, MaxReplacedW(itemTags[i])) +
+            baseW[i] := Max(m.Width, Max(MaxReplacedW(itemTags[i]), PictureW(itemTags[i], cs, contentW))) + WrappedEdges(itemTags[i], cs) +
               cs.Padding.Horz + cs.BorderWidths.Horz;
+            end;
           end;
         end;
-        usedFixed := usedFixed + baseW[i];
+        // an item takes up its margins too (auto ones, -1, share what is left)
+        usedFixed := usedFixed + baseW[i] + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right);
         sumGrow := sumGrow + growF[i];
       end;
       freeMain := contentW - usedFixed - flexGap * Max(0, itemTags.Count - 1);
@@ -3223,6 +3417,19 @@ begin
     // its own align-items/justify-content can centre against that height (see the
     // column re-flow pass below). ForceContentH is that definite content height.
     if ForceContentH >= 0 then contentH := Max(contentH, ForceContentH);
+    // A column of a set height with a scroller in it stays that height: the
+    // scroller gives way (its min-height is 0), not the page around the column.
+    scrollers := False;
+    if isCol then
+      for i := 0 to items.Count - 1 do
+        if ScrollsY(items[i].Style) and (items[i].Style.FlexShrink > 0) then scrollers := True;
+    if scrollers then
+    begin
+      eh := ResolveSize(st.ExplicitHeight, FContainingH);
+      if (eh >= 0) and SameText(st.BoxSizing, 'border-box') then eh := Max(0, eh - edgeT - edgeB);
+      if ForceContentH >= 0 then eh := ForceContentH;
+      if eh >= 0 then contentH := eh else scrollers := False;
+    end;
 
     // flex-wrap (column): pack items down each column until the definite height
     // is exceeded, then stack columns across the cross (horizontal) axis — the
@@ -3410,6 +3617,8 @@ begin
 
     // column main axis = height: flex-basis sets the base height (as width does
     // for a row) before grow/shrink distribute the container's content height.
+    SetLength(natural, items.Count);
+    for i := 0 to items.Count - 1 do natural[i] := items[i].H;   // what the content takes, for a scroller
     if isCol then
       for i := 0 to items.Count - 1 do
         if (items[i].Style.FlexBasis <> -1) and (ResolveSize(items[i].Style.FlexBasis, contentH) >= 0) then
@@ -3446,9 +3655,13 @@ begin
       for i := 0 to items.Count - 1 do
       begin
         sumGrow := sumGrow + items[i].Style.FlexGrow;
-        scaledShrink := scaledShrink + items[i].Style.FlexShrink * items[i].H;
+        if not scrollers or ScrollsY(items[i].Style) then
+          scaledShrink := scaledShrink + items[i].Style.FlexShrink * items[i].H;
       end;
       overflowMain := sumMain + flexGap * Max(0, items.Count - 1) - contentH;
+      if scrollers then                  // and the margins between them
+        for i := 0 to items.Count - 1 do
+          overflowMain := overflowMain + Max(0, items[i].Style.Margin.Top) + Max(0, items[i].Style.Margin.Bottom);
       if (freeMain > 0) and (sumGrow > 0) then
       begin
         for i := 0 to items.Count - 1 do
@@ -3458,12 +3671,25 @@ begin
       end
       else if (overflowMain > 0.5) and (scaledShrink > 0) then
         for i := 0 to items.Count - 1 do
-          if items[i].Style.FlexShrink > 0 then
+          if (items[i].Style.FlexShrink > 0) and (not scrollers or ScrollsY(items[i].Style)) then
           begin
             items[i].H := items[i].H - overflowMain * (items[i].Style.FlexShrink * items[i].H) / scaledShrink;
             if items[i].H < 0 then items[i].H := 0;
           end;
     end;
+
+    // a scroller (or clipper) in a column of a set height is as tall as its share;
+    // the rest of its content is reached by scrolling, as with a height of its own
+    if isCol and (contentH > 0) then
+      for i := 0 to items.Count - 1 do
+      begin
+        if ScrollsY(items[i].Style) and (natural[i] > items[i].H + 0.5) then
+        begin
+          ov := LowerCase(items[i].Style.OverflowY); if ov = '' then ov := LowerCase(items[i].Style.Overflow);
+          items[i].Scrollable := ov <> 'hidden';
+          items[i].MaxScroll := natural[i] - items[i].H + items[i].MaxScroll;
+        end;
+      end;
 
     // Re-flow grown flex items at their final height. A flex item is laid out at
     // its NATURAL height during item-build; growing its box afterwards leaves the
@@ -7149,6 +7375,7 @@ var
   r: TTextRun;
   st: TComputedStyle;
   y, innerOfs, thumbH, thumbY, thumbW, thumbX, cx, cy, gy: Single;
+  caretRun: Integer;
   mkImgSz, filterPad: Single;
   filterLayer, layer3D: Integer;
   useLayer, use3D: Boolean;
@@ -8066,16 +8293,19 @@ begin
       // centring formula when there is no run yet
       if Box.Runs.Count > 0 then
       begin
-        r := Box.Runs[Box.Runs.Count - 1];
+        i := Max(0, Min(StrToIntDef(Box.Tag.GetAttribute('_caret'), Length(val)), Length(val)));
+        // the run the caret is on: the last one that starts at or before it
+        caretRun := Box.Runs.Count - 1;
+        while (caretRun > 0) and (caretRun <= High(Box.EditStarts)) and (Box.EditStarts[caretRun] > i) do Dec(caretRun);
+        r := Box.Runs[caretRun];
         cy := r.Y - innerOfs;
         if val <> '' then
         begin
-          if Box.ControlKind = ckTextInput then
+          if caretRun <= High(Box.EditStarts) then
           begin
             // caret at the byte offset carried in '_caret' (default: end)
-            i := StrToIntDef(Box.Tag.GetAttribute('_caret'), Length(val));
-            i := Max(0, Min(i, Length(val)));
-            m := Canvas.MeasureText(Copy(val, 1, i), r.FontSize, r.Styles);
+            i := EditPrefix(Box.Tag, i - Box.EditStarts[caretRun]);
+            m := Canvas.MeasureText(Copy(r.Text, 1, i), r.FontSize, r.Styles);
           end
           else
             m := Canvas.MeasureText(r.Text, r.FontSize, r.Styles);
