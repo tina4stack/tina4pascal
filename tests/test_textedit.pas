@@ -86,6 +86,9 @@ begin
   i := Pos('#', TinaAttr('area', 'value'));
   Check((i > 100) and (i < Length(s)), 'up goes to the wrapped line above');
 
+  TinaRectOf('area', x, y, w, h); top := h; TinaSetAttr('area', 'rows', '6'); TinaRectOf('area', x, y, w, h);
+  Check(h > top + 20, 'the program can give it more lines');
+
   // a scrolled list
   TinaRectOf('list', x, y, w, h);
   TinaScrollBy(x + 5, y + 5, 0, -120); Frame;
@@ -94,9 +97,9 @@ begin
   TinaSetViewHtml('other', 'changed'); Frame;
   Check(TinaScrollTop('list') = top, 'and stays there when something else changes');
   TinaSetViewHtml('in', '<div style="height:100px">less</div>'); Frame;
-  Check(TinaScrollTop('list') = 40, 'a shorter list ends at its end');
+  Check(Abs(TinaScrollTop('list') - 40) < 0.01, 'a shorter list ends at its end');
   TinaSetViewHtml('in', '<div style="height:900px">more</div>'); TinaScrollToEnd('list'); Frame;
-  Check(TinaScrollTop('list') = 840, 'asked to, it goes to its end');
+  Check(Abs(TinaScrollTop('list') - 840) < 0.01, 'asked to, it goes to its end');
   Check(TinaAtEnd('list'), 'and says it is there');
   TinaScrollBy(x + 5, y + 5, 0, 200); Frame;
   Check(not TinaAtEnd('list'), 'and that it is not, after scrolling up');

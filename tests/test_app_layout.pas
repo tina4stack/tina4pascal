@@ -1,0 +1,47 @@
+program test_app_layout;
+{ The layout of an ordinary app window: a bar on top, a list that scrolls in what is left, a field that keeps the
+  caret while other parts of the page change. }
+{$mode delphi}{$H+}
+uses SysUtils, Math, Tina4RenderBackend, Tina4RasterCanvas, Tina4Interact, Tina4Builtins;
+var Fails: Integer = 0; Total: Integer = 0; x, y, w, h, x2, y2, w2, h2: Single; s: string; i: Integer;
+
+procedure Check(Cond: Boolean; const Msg: string);
+begin
+  Inc(Total);
+  if Cond then WriteLn('  ok   ', Msg) else begin WriteLn('  FAIL ', Msg); Inc(Fails); end;
+end;
+procedure Frame; begin TinaFrame(600, 400, 1); end;
+
+begin
+  TinaInit(TTina4RasterCanvas.Create(600, 400));
+  s := '';
+  for i := 1 to 40 do s := s + '<div style="height:30px">row</div>';
+  TinaSetHtml('<body style="margin:0;font-size:16px">' +
+    '<div style="display:flex;gap:8px;width:600px"><div id="a" style="margin-right:20px">Name</div><div id="g" style="flex:1"></div>' +
+    '<div id="z" style="padding:4px 10px">Last</div></div>' +
+    '<div id="col" style="display:flex;flex-direction:column;height:300px">' +
+    '<div id="list" style="flex:1;overflow-y:auto;margin-bottom:10px">' + s + '</div>' +
+    '<div id="line" style="display:flex;gap:10px"><input id="msg" style="flex:1"><div id="wrap"><div id="btn" style="padding:5px 20px;border:1px solid #000">Send</div></div>' +
+    '<div id="next">Next</div></div></div></body>');
+  Frame;
+  TinaRectOf('z', x, y, w, h);
+  Check(Abs(x + w - 600) < 0.6, 'a margin in the bar does not push its last item out');
+  TinaRectOf('btn', x, y, w, h); TinaRectOf('next', x2, y2, w2, h2);
+  Check(w >= TTina4RasterCanvas.Create(1, 1).MeasureText('Send', 16, []).Width + 42 - 0.6, 'a padded box inside a flex item keeps its padding');
+  Check(x + w <= x2 + 0.6, 'and does not run into the next one');
+
+  TinaRectOf('line', x2, y2, w2, h2); TinaRectOf('list', x, y, w, h); TinaRectOf('col', x2, x2, w2, w2);
+  Check(Abs(h - (300 - 10 - h2)) < 1, 'the list takes what is left and no more');
+  TinaScrollToEnd('list'); Frame;
+  Check(Abs(TinaScrollTop('list') - (1200 - h)) < 1, 'and its rows scroll to the last one');
+
+  TinaFocus('msg'); TinaInsert('ab');
+  TinaSetViewHtml('list', '<div>other</div>');
+  TinaInsert('c');
+  Check(TinaAttr('msg', 'value') = 'abc', 'the field keeps the caret when another part changes');
+  TinaSetViewHtml('line', '<div>gone</div>');
+  TinaInsert('d'); Frame;
+  Check(TinaWantsKeyboard = 0, 'and lets go when it is itself replaced');
+  WriteLn; if Fails = 0 then WriteLn('ALL ', Total, ' PASS') else WriteLn(Fails, ' of ', Total, ' FAILED');
+  Halt(Ord(Fails <> 0));
+end.

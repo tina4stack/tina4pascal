@@ -132,6 +132,7 @@ type
       parts can differ in font, so it can't be measured as one run. }
     function IsMixedInlineText(Tag: THTMLTag; const St: TComputedStyle): Boolean;
     { The width of Tag's content laid out without wrapping, edges not included. }
+    function WrappedEdges(Tag: THTMLTag; const St: TComputedStyle): Single;
     function MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
     function MakeContainerBox(Tag: THTMLTag; const ParentStyle: TComputedStyle;
       AvailW: Single; const d: string; ForceH: Single = -1): TLayoutBox;
@@ -2825,6 +2826,36 @@ begin
   end;
 end;
 
+{ Content taller than the box is scrolled to, or cut off, rather than let out of it. }
+function ScrollsY(const St: TComputedStyle): Boolean;
+var ov: string;
+begin
+  ov := LowerCase(St.OverflowY); if ov = '' then ov := LowerCase(St.Overflow);
+  Result := (ov = 'auto') or (ov = 'scroll') or (ov = 'hidden');
+end;
+
+{ Padding and borders of the block a flex item merely wraps: <div><div class="button">Go</div></div>. The item is as
+  wide as that block, not as its bare text. }
+function TLayoutEngine.WrappedEdges(Tag: THTMLTag; const St: TComputedStyle): Single;
+var c, only: THTMLTag; cs: TComputedStyle;
+begin
+  Result := 0; only := nil;
+  for c in Tag.Children do
+  begin
+    if IsTextNode(c) then
+    begin
+      if Trim(c.Text) <> '' then Exit;
+      Continue;
+    end;
+    if only <> nil then Exit;
+    only := c;
+  end;
+  if (only = nil) or IsFormControlTag(only.TagName) then Exit;
+  cs := TComputedStyle.ForTag(only, St, FSheet);
+  if SameText(cs.Display, 'none') or SameText(cs.Display, 'inline') or (cs.ExplicitWidth >= 0) then Exit;
+  Result := cs.Padding.Horz + cs.BorderWidths.Horz + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right) + WrappedEdges(only, cs);
+end;
+
 function TLayoutEngine.MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
 var box: TLayoutBox; savedFloats: array of TFloatBand; i: Integer; one: TComputedStyle;
 begin
@@ -2990,7 +3021,8 @@ var
   txt: string;    // item text for content-width measure (transform + spacing applied)
   autoCount: Integer;
   lineW, lineH, lineFree, lx, lgap, lineY, totalH, flexGap: Single;
-  baseW, growF, shrinkF: array of Single;
+  baseW, growF, shrinkF, natural: array of Single;
+  ov: string; scrollers: Boolean;
   overflowMain, scaledShrink: Single;   // flex-shrink distribution (row, single-line)
   crossFixed: array of Boolean;   // item has an explicit cross-axis size (skip stretch)
   sb: TStringBuilder;
@@ -3218,11 +3250,12 @@ begin
               FCanvas.FontFamily := ''; FCanvas.FontWeight := 0; FCanvas.LetterSpacing := 0;
             finally sb.Free; end;
             // reserve room for any explicitly-sized replaced graphic inside
-            baseW[i] := Max(m.Width, MaxReplacedW(itemTags[i])) +
+            baseW[i] := Max(m.Width, MaxReplacedW(itemTags[i])) + WrappedEdges(itemTags[i], cs) +
               cs.Padding.Horz + cs.BorderWidths.Horz;
           end;
         end;
-        usedFixed := usedFixed + baseW[i];
+        // an item takes up its margins too (auto ones, -1, share what is left)
+        usedFixed := usedFixed + baseW[i] + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right);
         sumGrow := sumGrow + growF[i];
       end;
       freeMain := contentW - usedFixed - flexGap * Max(0, itemTags.Count - 1);
@@ -3326,6 +3359,19 @@ begin
     // its own align-items/justify-content can centre against that height (see the
     // column re-flow pass below). ForceContentH is that definite content height.
     if ForceContentH >= 0 then contentH := Max(contentH, ForceContentH);
+    // A column of a set height with a scroller in it stays that height: the
+    // scroller gives way (its min-height is 0), not the page around the column.
+    scrollers := False;
+    if isCol then
+      for i := 0 to items.Count - 1 do
+        if ScrollsY(items[i].Style) and (items[i].Style.FlexShrink > 0) then scrollers := True;
+    if scrollers then
+    begin
+      eh := ResolveSize(st.ExplicitHeight, FContainingH);
+      if (eh >= 0) and SameText(st.BoxSizing, 'border-box') then eh := Max(0, eh - edgeT - edgeB);
+      if ForceContentH >= 0 then eh := ForceContentH;
+      if eh >= 0 then contentH := eh else scrollers := False;
+    end;
 
     // flex-wrap (column): pack items down each column until the definite height
     // is exceeded, then stack columns across the cross (horizontal) axis — the
@@ -3513,6 +3559,8 @@ begin
 
     // column main axis = height: flex-basis sets the base height (as width does
     // for a row) before grow/shrink distribute the container's content height.
+    SetLength(natural, items.Count);
+    for i := 0 to items.Count - 1 do natural[i] := items[i].H;   // what the content takes, for a scroller
     if isCol then
       for i := 0 to items.Count - 1 do
         if (items[i].Style.FlexBasis <> -1) and (ResolveSize(items[i].Style.FlexBasis, contentH) >= 0) then
@@ -3549,9 +3597,13 @@ begin
       for i := 0 to items.Count - 1 do
       begin
         sumGrow := sumGrow + items[i].Style.FlexGrow;
-        scaledShrink := scaledShrink + items[i].Style.FlexShrink * items[i].H;
+        if not scrollers or ScrollsY(items[i].Style) then
+          scaledShrink := scaledShrink + items[i].Style.FlexShrink * items[i].H;
       end;
       overflowMain := sumMain + flexGap * Max(0, items.Count - 1) - contentH;
+      if scrollers then                  // and the margins between them
+        for i := 0 to items.Count - 1 do
+          overflowMain := overflowMain + Max(0, items[i].Style.Margin.Top) + Max(0, items[i].Style.Margin.Bottom);
       if (freeMain > 0) and (sumGrow > 0) then
       begin
         for i := 0 to items.Count - 1 do
@@ -3561,12 +3613,25 @@ begin
       end
       else if (overflowMain > 0.5) and (scaledShrink > 0) then
         for i := 0 to items.Count - 1 do
-          if items[i].Style.FlexShrink > 0 then
+          if (items[i].Style.FlexShrink > 0) and (not scrollers or ScrollsY(items[i].Style)) then
           begin
             items[i].H := items[i].H - overflowMain * (items[i].Style.FlexShrink * items[i].H) / scaledShrink;
             if items[i].H < 0 then items[i].H := 0;
           end;
     end;
+
+    // a scroller (or clipper) in a column of a set height is as tall as its share;
+    // the rest of its content is reached by scrolling, as with a height of its own
+    if isCol and (contentH > 0) then
+      for i := 0 to items.Count - 1 do
+      begin
+        if ScrollsY(items[i].Style) and (natural[i] > items[i].H + 0.5) then
+        begin
+          ov := LowerCase(items[i].Style.OverflowY); if ov = '' then ov := LowerCase(items[i].Style.Overflow);
+          items[i].Scrollable := ov <> 'hidden';
+          items[i].MaxScroll := natural[i] - items[i].H + items[i].MaxScroll;
+        end;
+      end;
 
     // Re-flow grown flex items at their final height. A flex item is laid out at
     // its NATURAL height during item-build; growing its box afterwards leaves the

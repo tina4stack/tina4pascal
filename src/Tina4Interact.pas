@@ -139,6 +139,8 @@ type
 procedure TinaCaret(Move: TTinaCaretMove);
 { Set a field's value from the program; the caret goes to its end. }
 procedure TinaSetValue(const Id, Value: string);
+{ Set any attribute of an element from the program ('' is a value too). }
+procedure TinaSetAttr(const Id, Name, Value: string);
 { Focus the field with this id from the program (caret at its end). }
 procedure TinaFocus(const Id: string);
 { How many lines a textarea's text takes at its width (0: no such field). }
@@ -1127,9 +1129,17 @@ end;
   the self-detaching destructor doesn't mutate the list mid-free (as Parse does). }
 procedure ClearHostChildren(host: THTMLTag);
 var i: Integer;
+
+  function Inside(T: THTMLTag): Boolean;
+  begin
+    while (T <> nil) and (T <> host) do T := T.Parent;
+    Result := T <> nil;
+  end;
+
 begin
-  GFocusedTag := nil;
-  GOpenSelect := nil;
+  // only what is thrown away lets go: a field elsewhere on the page keeps its caret
+  if Inside(GFocusedTag) and (GFocusedTag <> host) then GFocusedTag := nil;
+  if Inside(GOpenSelect) then GOpenSelect := nil;
   for i := host.Children.Count - 1 downto 0 do
   begin
     host.Children[i].Parent := nil;
@@ -2908,6 +2918,16 @@ begin
   if t = nil then Exit;
   SetAttr(t, 'value', Value);
   DelAttr(t, '_caret');
+  GLayoutDirty := True;
+end;
+
+procedure TinaSetAttr(const Id, Name, Value: string);
+var t: THTMLTag;
+begin
+  if GParser = nil then Exit;
+  t := FindById(GParser.Root, Id);
+  if t = nil then Exit;
+  SetAttr(t, Name, Value);
   GLayoutDirty := True;
 end;
 
