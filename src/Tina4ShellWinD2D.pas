@@ -35,6 +35,9 @@ uses
 type
   { ---- plain D2D structs (field order matches the Windows SDK) ---- }
   TD2DPoint = record x, y: Single; end;
+  { A D2D1_POINT_2F parameter declared by VALUE in the C header. A 64-bit program
+    passes its eight bytes in a register, a 32-bit one was found to want its address. }
+  TD2DPointArg = {$IFDEF CPU64}TD2DPoint{$ELSE}Pointer{$ENDIF};
   TD2DRectF = record left, top, right, bottom: Single; end;
   TD2DColorF = record r, g, b, a: Single; end;
   TD2DMatrix = record m11, m12, m21, m22, dx, dy: Single; end;
@@ -99,10 +102,10 @@ type
     CreateMesh: Pointer;                                   // 14
     // NOTE: a D2D1_POINT_2F parameter declared by VALUE in the C header is passed
     // by the MSVC x86 ABI as a hidden POINTER (verified by disassembly: BeginFigure
-    // does `mov (arg),al`). A D2D1_SIZE_U (two ints, CreateBitmap) IS passed by
-    // value — so only the all-float point aggregates take a pointer. We therefore
-    // declare every by-value point param as a Pointer and pass its address.
-    DrawLine: procedure(This: Pointer; p0, p1: Pointer; brush: Pointer;         // 15
+    // does `mov (arg),al`), and by the x64 ABI by value in a register. Handing over
+    // an address there draws the line somewhere else, so these take a TD2DPointArg.
+    // A D2D1_SIZE_U (two ints, CreateBitmap) IS passed by value on both.
+    DrawLine: procedure(This: Pointer; p0, p1: TD2DPointArg; brush: Pointer;         // 15
       strokeWidth: Single; strokeStyle: Pointer); stdcall;
     DrawRectangle: Pointer;                                // 16
     FillRectangle: procedure(This: Pointer; const rect: TD2DRectF; brush: Pointer); stdcall; // 17
@@ -140,7 +143,7 @@ type
     QueryInterface, AddRef, Release, GetFactory: Pointer;  // 0..3
     SetFillMode: procedure(This: Pointer; mode: LongWord); stdcall;           // 4
     SetSegmentFlags: Pointer;                              // 5
-    BeginFigure: procedure(This: Pointer; startPoint: Pointer; figureBegin: LongWord); stdcall; // 6 (point by pointer — see DrawLine note)
+    BeginFigure: procedure(This: Pointer; startPoint: TD2DPointArg; figureBegin: LongWord); stdcall; // 6 (see DrawLine note)
     AddLines: procedure(This: Pointer; points: Pointer; count: LongWord); stdcall; // 7
     AddBeziers: Pointer;                                   // 8
     EndFigure: procedure(This: Pointer; figureEnd: LongWord); stdcall;        // 9
@@ -645,7 +648,7 @@ begin
   t := Thickness; if t < 1 then t := 1;
   p0.x := X1; p0.y := Y1; p1.x := X2; p1.y := Y2;
   PD2DBrushVtbl(PPointer(FBrush)^)^.SetColor(FBrush, ColorF(Color));
-  RT(FRT)^.DrawLine(FRT, @p0, @p1, FBrush, t, nil);
+  RT(FRT)^.DrawLine(FRT, {$IFDEF CPU64}p0, p1{$ELSE}@p0, @p1{$ENDIF}, FBrush, t, nil);
 end;
 
 { ---- text (DirectWrite for glyphs, GDI for metrics) ---- }
@@ -847,7 +850,7 @@ begin
   if PD2DPathVtbl(PPointer(geom)^)^.Open(geom, sink) <> S_OK then begin ComRelease(geom); Exit; end;
   PD2DSinkVtbl(PPointer(sink)^)^.SetFillMode(sink, FILL_WINDING);
   p0.x := Pts[0].X; p0.y := Pts[0].Y;
-  PD2DSinkVtbl(PPointer(sink)^)^.BeginFigure(sink, @p0, FIGURE_FILLED);
+  PD2DSinkVtbl(PPointer(sink)^)^.BeginFigure(sink, {$IFDEF CPU64}p0{$ELSE}@p0{$ENDIF}, FIGURE_FILLED);
   SetLength(rest, n - 1);
   for i := 1 to n - 1 do begin rest[i - 1].x := Pts[i].X; rest[i - 1].y := Pts[i].Y; end;
   PD2DSinkVtbl(PPointer(sink)^)^.AddLines(sink, @rest[0], n - 1);
