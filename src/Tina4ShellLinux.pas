@@ -74,6 +74,7 @@ type
     procedure DrawImage(Handle: Integer; X, Y, W, H: Single); override;
     procedure FillRect(X, Y, W, H: Single; Color: TTina4Color); override;
     procedure StrokeRect(X, Y, W, H, Thickness: Single; Color: TTina4Color); override;
+    procedure RoundCorners(x, y, w, h, r, Thick: cint; Color: TTina4Color);
     procedure FillRoundRect(X, Y, W, H, Radius: Single; Color: TTina4Color); override;
     procedure StrokeRoundRect(X, Y, W, H, Radius, Thickness: Single; Color: TTina4Color); override;
     procedure DrawLine(X1, Y1, X2, Y2, Thickness: Single; Color: TTina4Color); override;
@@ -615,6 +616,38 @@ begin
   DestroyImage(img);
 end;
 
+{ The four corners of a rounded rect, R pixels square, smoothed at the edge. Thick = 0 fills them, else they are
+  an arc that thick. Only the corners are read back from the server; the rest is plain fills. }
+procedure TX11Canvas.RoundCorners(x, y, w, h, r, Thick: cint; Color: TTina4Color);
+var k, x0, y0, x1, y1, i, j: cint; cx, cy, d, cover, sa, sr, sg, sb: Single; img: PXImage;
+begin
+  sa := ((Color shr 24) and $FF) / 255; if sa <= 0 then sa := 1;
+  sr := ((Color shr 16) and $FF) / 255; sg := ((Color shr 8) and $FF) / 255; sb := (Color and $FF) / 255;
+  for k := 0 to 3 do
+  begin
+    if Odd(k) then begin x0 := x + w - r; cx := x + w - r; end else begin x0 := x; cx := x + r; end;
+    if k > 1 then begin y0 := y + h - r; cy := y + h - r; end else begin y0 := y; cy := y + r; end;
+    x1 := x0 + r; y1 := y0 + r;
+    if x0 < 0 then x0 := 0; if y0 < 0 then y0 := 0;
+    if x1 > FW then x1 := FW; if y1 > FH then y1 := FH;
+    if (x1 <= x0) or (y1 <= y0) then Continue;
+    img := XGetImage(FDpy, FDraw, x0, y0, x1 - x0, y1 - y0, AllPlanes, ZPixmap);
+    if img = nil then Continue;
+    for j := 0 to y1 - y0 - 1 do
+      for i := 0 to x1 - x0 - 1 do
+      begin
+        d := Sqrt(Sqr(x0 + i + 0.5 - cx) + Sqr(y0 + j + 0.5 - cy));
+        cover := r + 0.5 - d;
+        if cover > 1 then cover := 1;
+        if (Thick > 0) and (r - Thick + 0.5 - d > 0) then cover := cover - Min(1, r - Thick + 0.5 - d);
+        cover := cover * sa;
+        if cover > 0 then SetPx(img, i, j, BlendRGB(GetPx(img, i, j), sr * cover, sg * cover, sb * cover, cover, ''));
+      end;
+    XPutImage(FDpy, FDraw, FGC, img, 0, 0, x0, y0, x1 - x0, y1 - y0);
+    DestroyImage(img);
+  end;
+end;
+
 procedure TX11Canvas.FillRect(X, Y, W, H: Single; Color: TTina4Color);
 var a: LongWord;
 begin
@@ -649,15 +682,21 @@ begin
   XFillRectangle(FDpy, FDraw, FGC, xi + r, yi, wi - d, hi);
   XFillRectangle(FDpy, FDraw, FGC, xi, yi + r, r, hi - d);
   XFillRectangle(FDpy, FDraw, FGC, xi + wi - r, yi + r, r, hi - d);
-  XFillArc(FDpy, FDraw, FGC, xi, yi, d, d, 90*64, 90*64);
-  XFillArc(FDpy, FDraw, FGC, xi + wi - d, yi, d, d, 0, 90*64);
-  XFillArc(FDpy, FDraw, FGC, xi, yi + hi - d, d, d, 180*64, 90*64);
-  XFillArc(FDpy, FDraw, FGC, xi + wi - d, yi + hi - d, d, d, 270*64, 90*64);
+  RoundCorners(xi, yi, wi, hi, r, 0, Color);
 end;
 
 procedure TX11Canvas.StrokeRoundRect(X, Y, W, H, Radius, Thickness: Single; Color: TTina4Color);
+var xi, yi, wi, hi, r, t: cint;
 begin
-  StrokeRect(X, Y, W, H, Thickness, Color);
+  t := Max(1, Round(Thickness));
+  xi := DX(X) - t div 2; yi := DY(Y) - t div 2; wi := Round(W) + t; hi := Round(H) + t;   // the line runs along the middle
+  r := Min(Round(Radius + t / 2), Min(wi, hi) div 2);
+  if (r <= t) or ((LongWord(Color) shr 24) and $FF = 0) then begin StrokeRect(X, Y, W, H, Thickness, Color); Exit; end;
+  FillRect(xi + FOrgX + r, yi + FOrgY, wi - 2 * r, t, Color);
+  FillRect(xi + FOrgX + r, yi + FOrgY + hi - t, wi - 2 * r, t, Color);
+  FillRect(xi + FOrgX, yi + FOrgY + r, t, hi - 2 * r, Color);
+  FillRect(xi + FOrgX + wi - t, yi + FOrgY + r, t, hi - 2 * r, Color);
+  RoundCorners(xi, yi, wi, hi, r, t, Color);
 end;
 
 procedure TX11Canvas.DrawLine(X1, Y1, X2, Y2, Thickness: Single; Color: TTina4Color);

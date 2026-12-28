@@ -65,6 +65,7 @@ type
     ControlKind: TControlKind;
     EditStarts: array of Integer;  // <input>/<textarea>: where in the value each run
                                    // starts (bytes before it), for the caret and clicks
+    EditTop, EditRows, EditLines: Integer;  // <textarea>: its first line in view, how many fit, how many there are
     FoldSpots: array of TFoldSpot; // <codearea> fold-arrow hit targets (box-local)
     Scrollable: Boolean;           // overflow-y auto/scroll with an explicit height
     ScrollTop: Single;
@@ -1937,6 +1938,16 @@ end;
   warped onto their perspective-projected quads in the container's shared 3D
   space (its own transform + the active perspective), z-sorted back-to-front and
   backface-culled. Reuses the single-element layer+quad-warp machinery per face. }
+{ False when an area is scrolled away from the line its caret is on. }
+function CaretInView(Box: TLayoutBox): Boolean;
+var at, last: Integer;
+begin
+  last := High(Box.EditStarts);
+  if (Box.EditLines <= Box.EditRows) or (last < 0) or (Box.Runs.Count <= last) then Exit(True);
+  at := StrToIntDef(Box.Tag.GetAttribute('_caret'), Length(Box.Tag.GetAttribute('value')));
+  Result := (at >= Box.EditStarts[0]) and (at <= Box.EditStarts[last] + Length(Box.Runs[last].Text));
+end;
+
 procedure PaintBoxEx(Canvas: TTina4Canvas; Box: TLayoutBox; OffsetY: Single;
   Opacity: Single; Hidden: Boolean); forward;
 procedure Paint3DScene(Canvas: TTina4Canvas; Container: TLayoutBox; innerOfs, op: Single; Hidden: Boolean);
@@ -2457,13 +2468,21 @@ begin
   begin
     rows := StrToIntDef(Tag.GetAttribute('rows'), 4);
     Result.H := rows * lineH + padV;
+    ew := ResolveSize(St.ExplicitHeight, 0);
+    if ew > 0 then
+    begin // a height of its own beats `rows`: as many whole lines as it holds
+      if SameText(St.BoxSizing, 'border-box') then Result.H := ew else Result.H := ew + padV;
+      rows := Max(1, Trunc((Result.H - padV) / lineH + 0.01));
+    end;
+    FCanvas.FontFamily := St.FontFamily;
+    try
     if (txt = '') and (Tag.GetAttribute('placeholder') <> '') then
     begin // empty → muted placeholder on the first line
       run.Text := Tag.GetAttribute('placeholder');
       run.X := St.BorderWidths.Left + St.Padding.Left;
       run.Y := St.BorderWidths.Top + St.Padding.Top;
       run.FontSize := St.FontSize; run.Styles := FontStylesOf(St);
-      run.Color := $FF9CA3AF; run.LetterSpacing := 0;
+      run.Color := $FF9CA3AF; run.LetterSpacing := 0; run.FontFamily := St.FontFamily;
       run.FontWeight := St.FontWeight; run.ShadowColor := 0; run.ShadowDX := 0; run.ShadowDY := 0;
     ComputeDecor(St, run.Styles, run.DecorLines, run.DecorStyle, run.DecorColor, run.DecorThickness, run.DecorOffset);
       Result.Runs.Add(run);
@@ -2485,17 +2504,25 @@ begin
       end
       else
         WrapEditText(txt, Result.W - padH, St.FontSize, FontStylesOf(St), lines);
-      // auto-scroll: when the text is taller than the box, show the LAST `rows`
-      // lines so the caret line stays visible while typing.
+      // taller than the box: it stays at the line it was scrolled to (_top), and
+      // when the caret has moved (_seen is where it was) that line comes into view
       firstLine := 0;
-      if lines.Count > rows then firstLine := lines.Count - rows;
-      if (not isCode) and (firstLine > 0) and Tag.HasAttribute('_caret') then
+      if not isCode then
       begin
-        // the line being written on is in view, wherever the caret was moved to
-        ci := StrToIntDef(Tag.GetAttribute('_caret'), Length(txt));
-        vi := lines.Count - 1;
-        while (vi > 0) and (PtrInt(lines.Objects[vi]) > ci) do Dec(vi);
-        firstLine := Max(0, Min(firstLine, vi - rows + 1));
+        firstLine := Max(0, Min(StrToIntDef(Tag.GetAttribute('_top'), 0), lines.Count - rows));
+        ci := Length(txt);
+        if Tag.HasAttribute('_caret') then ci := StrToIntDef(Tag.GetAttribute('_caret'), ci)
+        else if not Tag.IsFocused then ci := -1;
+        if (ci >= 0) and (Tag.GetAttribute('_seen') <> IntToStr(ci)) then
+        begin
+          vi := lines.Count - 1;
+          while (vi > 0) and (PtrInt(lines.Objects[vi]) > ci) do Dec(vi);
+          if vi < firstLine then firstLine := vi
+          else if vi > firstLine + rows - 1 then firstLine := vi - rows + 1;
+          Tag.Attributes.AddOrSetValue('_seen', IntToStr(ci));
+        end;
+        Tag.Attributes.AddOrSetValue('_top', IntToStr(firstLine));
+        Result.EditTop := firstLine; Result.EditRows := rows; Result.EditLines := lines.Count;
       end;
       // <codearea>: syntax-highlight each line (lang="…"), an optional line-number
       // gutter (line-numbers / linenumbers), and indentation code folding — a ▾/▸
@@ -2503,13 +2530,13 @@ begin
       // A plain <textarea> is just one flat-coloured run per line.
       if not isCode then
       begin
-        SetLength(Result.EditStarts, lines.Count - firstLine);
-        for i := firstLine to lines.Count - 1 do
+        SetLength(Result.EditStarts, Min(rows, lines.Count - firstLine));
+        for i := firstLine to firstLine + High(Result.EditStarts) do
         begin
           run.X := St.BorderWidths.Left + St.Padding.Left;
           run.Y := St.BorderWidths.Top + St.Padding.Top + (i - firstLine) * lineH;
           run.FontSize := St.FontSize; run.Styles := FontStylesOf(St);
-          run.Color := St.Color; run.LetterSpacing := 0;
+          run.Color := St.Color; run.LetterSpacing := 0; run.FontFamily := St.FontFamily;
           run.FontWeight := St.FontWeight; run.ShadowColor := 0; run.ShadowDX := 0; run.ShadowDY := 0;
           ComputeDecor(St, run.Styles, run.DecorLines, run.DecorStyle, run.DecorColor, run.DecorThickness, run.DecorOffset);
           run.Text := lines[i];
@@ -2590,6 +2617,7 @@ begin
       lines.Free;
     end;
     Exit;
+    finally FCanvas.FontFamily := ''; end;
   end;
 
   Result.H := lineH + padV;
@@ -2682,11 +2710,12 @@ function TLayoutEngine.EditLineCount(Box: TLayoutBox): Integer;
 var lines: TStringList;
 begin
   lines := TStringList.Create;
+  FCanvas.FontFamily := Box.Style.FontFamily;
   try
     WrapEditText(Box.Tag.GetAttribute('value'), Box.W - Box.Style.Padding.Horz - Box.Style.BorderWidths.Horz,
       Box.Style.FontSize, FontStylesOf(Box.Style), lines);
     Result := lines.Count;
-  finally lines.Free; end;
+  finally FCanvas.FontFamily := ''; lines.Free; end;
 end;
 
 { Move a laid-out subtree (boxes + runs) by a delta — atomic inline items
@@ -8280,8 +8309,14 @@ begin
   // caret + select arrow for the focused/dropdown controls
   if (Box.Tag <> nil) then
   begin
+    if (Box.EditLines > Box.EditRows) and Tina4ScrollbarsVisible then
+    begin // a <textarea> with more lines than it shows
+      thumbH := Max(16, (Box.H - 8) * Box.EditRows / Box.EditLines);
+      thumbY := y + 4 + (Box.H - 8 - thumbH) * Box.EditTop / (Box.EditLines - Box.EditRows);
+      Canvas.FillRoundRect(Box.X + Box.W - 7, thumbY, 4, thumbH, 2, $50000000);
+    end;
     if (Box.ControlKind in [ckTextInput, ckTextarea]) and Box.Tag.IsFocused
-       and Tina4CaretVisible then
+       and Tina4CaretVisible and CaretInView(Box) then
     begin
       if Box.ControlKind = ckTextarea then
         val := Box.Tag.GetAttribute('value', InnerText(Box.Tag))
@@ -8305,10 +8340,12 @@ begin
           begin
             // caret at the byte offset carried in '_caret' (default: end)
             i := EditPrefix(Box.Tag, i - Box.EditStarts[caretRun]);
+            Canvas.FontFamily := r.FontFamily;
             m := Canvas.MeasureText(Copy(r.Text, 1, i), r.FontSize, r.Styles);
           end
           else
             m := Canvas.MeasureText(r.Text, r.FontSize, r.Styles);
+          Canvas.FontFamily := '';
           cx := r.X + m.Width + 1;   // caret after the text
         end;
         // (empty + placeholder run: caret stays at the start, cx unchanged)

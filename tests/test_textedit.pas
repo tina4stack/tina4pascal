@@ -112,6 +112,23 @@ begin
   Check(Tina4PickFile = '', 'no picker: nothing is chosen');
   Tina4SetPickFileHandler(Picker);
   Check(Tina4PickFile = '/tmp/a file.txt', 'a picked file comes back');
+  // an area with a height of its own shows as many lines as fit, and scrolls
+  TinaSetHtml('<body style="margin:0"><textarea id="tall" style="display:block;width:200px;height:88px;box-sizing:border-box;padding:2px;border:0;line-height:20px;font-size:14px"></textarea></body>'); Frame;
+  s := ''; for i := 1 to 30 do s := s + 'L' + IntToStr(i) + #10;
+  TinaBlurInput; TinaSetValue('tall', s); Frame;
+  TinaRectOf('tall', x, y, w, h);
+  Check(Abs(h - 88) < 0.01, 'an area keeps the height it was given');
+  TapAt(x + 3, y + 6); TinaInsert('*');
+  Check(Copy(TinaAttr('tall', 'value'), 1, 4) = '*L1'#10, 'a new text is shown from its start');
+  TinaScrollBy(x + 5, y + 5, 0, -200); Frame;
+  TapAt(x + 3, y + 6); TinaInsert('*');
+  Check(Pos('*L11'#10, TinaAttr('tall', 'value')) > 0, 'the wheel scrolls it: ten lines on');
+  TapAt(x + 3, y + 66); TinaInsert('+');
+  Check(Pos('+L14'#10, TinaAttr('tall', 'value')) > 0, 'and it stays there while it is written in');
+  TinaScrollBy(x + 5, y + 5, 0, 5000); Frame; TinaCaret(tcmDown); TinaCaret(tcmHome); TinaInsert('=');
+  Check(Pos('=L15'#10, TinaAttr('tall', 'value')) > 0, 'an arrow goes on from the caret, not from what was in view');
+  TinaScrollBy(x + 5, y + 5, 0, -5000); Frame; TapAt(x + 3, y + 46); TinaInsert('-');
+  Check(Pos('-L30'#10, TinaAttr('tall', 'value')) > 0, 'it stops at its last line');
   WriteLn; if Fails = 0 then WriteLn('ALL ', Total, ' PASS') else WriteLn(Fails, ' of ', Total, ' FAILED');
   Halt(Ord(Fails <> 0));
 end.
