@@ -215,9 +215,10 @@ place in `tina4.json`.
 | `macos.resources` | list of paths (none) | macOS | Extra files copied into `Contents/Resources`. |
 | `macos.entitlements` | list of entitlement keys (sandbox only) | macOS | Added to the App Sandbox entitlements. |
 | `store.products` | list of `{id, type, title, price}` (none) | all | In-app purchases. None: no StoreKit / billing code is linked. ADR-0017. |
+| `store.screenshots` | list of `{name, script}` (none) | tooling | Scenes for `store screenshots`; not part of the app. |
 | `androidStore` | `play` / `amazon` (`play`; `TINA4_ANDROID_STORE` wins) | Android | Which store SDK a selling app links. ADR-0018. |
 | `amazonKey` | pem path (`android/AppstoreAuthenticationKey.pem`) | Android (amazon) | Amazon Appstore authentication key. |
-| `androidMinSdk` / `androidTargetSdk` | numbers (`21` / `34`) | Android | `minSdkVersion` / `targetSdkVersion`; a store SDK may raise the minimum. |
+| `androidMinSdk` / `androidTargetSdk` | numbers (`21` / `34`) | Android | `minSdkVersion` / `targetSdkVersion`; a store SDK may raise the minimum. Google Play needs a target of 36 or higher (from 31 Aug 2026), and `release check android` fails below it. |
 
 Always in an iOS app (not switches): the camera, microphone and location
 permission texts. The runtime links those APIs into every app, and App Store
@@ -231,10 +232,112 @@ Connect rejects an upload whose binary uses them without the text.
 | Knight's Tour 1.0.0 (6), 10 Dec 2026 | 2.5.4 Software requirements | The template declared background `audio` and `location` for every app. | Declare only `ios.backgroundModes` a reviewer can see in use (ADR-0021). |
 | Every upload until 10 Dec 2026 | Export compliance | No `ITSAppUsesNonExemptEncryption` key: "Missing Compliance". | Set `usesNonExemptEncryption` (ADR-0020). |
 
-Before uploading, look at what the built app declares:
-`plutil -p "<app>/Info.plist"` (iOS: `build/ios/dd/Build/Products/*/Tina4Pascal.app`;
-Mac: `build/macos-store/<title>.app/Contents`). Every background mode,
-permission and capability in it must be one the app uses.
+## Release check (`release check`)
+
+`release` checks what it built, and `publish` checks again before uploading
+anything (ADR-0022). Run it on its own with:
+
+```sh
+tina4pascal release check ios        # build/ios/<name>.ipa
+tina4pascal release check macos      # build/macos-store/<name>.pkg
+tina4pascal release check android    # build/android/<name>.aab
+tina4pascal release check ios some/other.ipa
+```
+
+It reads the **built file**, not the source, and prints one line per check:
+✓ passed, ✗ failed (with the fix), ! a warning. Any ✗ makes it exit 1, and
+then `publish` uploads nothing. There is no flag to skip it: fix `tina4.json`
+or rebuild.
+
+| Check | iOS | macOS | Android |
+|---|---|---|---|
+| Version and build number equal `versionName` / `versionCode` | ✓ | ✓ | ✓ |
+| `ITSAppUsesNonExemptEncryption` equals `usesNonExemptEncryption` (! when neither is set) | ✓ | ✓ | |
+| `UIBackgroundModes` equals `ios.backgroundModes` | ✓ | | |
+| Every permission text the runtime needs is present and not empty | ✓ | ✓ | |
+| The app icon matches the project's icon source | ✓ | ✓ | |
+| Signed for the store: Apple Distribution (Mac: also the Mac Installer package signature), signature intact, team, no `get-task-allow` | ✓ | ✓ | |
+| App Sandbox on | | ✓ | |
+| `targetSdkVersion` at least Google Play's minimum (36, from 31 Aug 2026) | | | ✓ |
+| Signed with the upload key, not the debug key, and the signature verifies | | | ✓ |
+| Permission list printed, so a surprise permission is seen | | | ✓ |
+
+The store rules (Play's minimum target SDK, the icon tolerance) are written
+once at the top of the release-check section of `tools/tina4pascal`.
+
+## Store screenshots (`store screenshots`)
+
+List the scenes once in `tina4.json`. Each scene is a list of `--script`
+commands (`click X Y`, `drag`, `key text`, `scroll`, `dispatch action args`…):
+
+```json
+"store": {
+  "screenshots": [
+    { "name": "01-home", "script": [] },
+    { "name": "02-play", "script": ["click 120 300", "dispatch game.solve"] }
+  ]
+}
+```
+
+```sh
+tina4pascal store screenshots all              # every store size, every scene
+tina4pascal store screenshots iphone 02-play   # one size, one scene
+```
+
+The headless macOS build renders each scene at the store's viewport and pixel
+density, into `store/screenshots/<target>/<name>.png`:
+
+| Target | CSS viewport | Pixels | Store slot |
+|---|---|---|---|
+| `iphone` | 440×956 @3x | 1320×2868 | App Store iPhone 6.9" |
+| `ipad` | 1032×1376 @2x | 2064×2752 | App Store iPad 13" |
+| `mac` | 1440×900 @2x | 2880×1800 | Mac App Store |
+| `android` | 360×720 @3x | 1080×2160 | Google Play phone |
+
+Every file is checked for its exact size. Captions and device frames are the
+app's own; `TINA4_SNAP_SCALE` (1 to 4) sets the pixel density of any headless
+`snap`.
+
+## Store access (`doctor`)
+
+`tina4pascal doctor` ends with a **Store access** section:
+- **Apple**: with `TINA4_ASC_KEY_ID`, `TINA4_ASC_ISSUER` and the `.p8` key, it
+  makes one App Store Connect request and reports whether the key works.
+  Without a key it says whether an account is listed in Xcode. A listed
+  account can still have lost its sign-in; that shows only when `release`
+  exports, and the release then names the fix (Xcode → Settings → Accounts).
+- **Android**: the upload key (`TINA4_KEYSTORE`, `TINA4_KEY_ALIAS`,
+  `TINA4_KS_PASS`) is opened with `keytool`; the Play service-account file
+  (`TINA4_PLAY_JSON`) is read for its email and key.
+- It also reports an Xcode whose first-launch setup has not run (after an
+  update), which makes `simctl` and `devicectl` hang.
+
+## Testing purchases
+
+A one-off (non-consumable) product can be bought once per account. To test
+buying it again:
+
+- **Desktop and headless runs** keep purchases in memory (headless) or in the
+  app's local store file; a fresh headless run starts with nothing bought.
+- **iOS Simulator, or a device run from Xcode**: `tina4pascal storekit` writes
+  `Products.storekit` from `tina4.json`, and the Run scheme uses it. In Xcode,
+  Debug → StoreKit → Manage Transactions, delete the transaction, then buy
+  again.
+- **iOS and Mac with App Store Connect (sandbox)**:
+  1. App Store Connect → Users and Access → Sandbox → add a tester (an email
+     address that is not a real Apple Account).
+  2. On the iPhone: Settings → Developer → Sandbox Apple Account, sign in with
+     the tester. On the Mac, sign in when the purchase sheet asks.
+  3. To buy again: App Store Connect → Users and Access → Sandbox → the
+     tester → Clear Purchase History. The next launch sees nothing owned.
+  The app cannot do this itself: StoreKit has no call that gives a
+  non-consumable back.
+- **Google Play**: Play Console → Settings → License testing, add the tester's
+  Google account, and install from an internal-testing track. Test cards are
+  never charged. To buy again, refund and revoke the order in Play Console →
+  Order management.
+- **Amazon**: install Amazon App Tester with an `amazon.sdktester.json`
+  listing the products; its menu clears purchases.
 
 ## What a user must supply for the stores (checklist)
 - **Play**: a Google Play Developer account; a **release keystore** (`tina4pascal
