@@ -356,6 +356,8 @@ type
 
 procedure Tina4SetPickFileHandler(P: TTina4PickProc);
 function Tina4PickFile: string;                                // the chosen file's whole path
+procedure Tina4SetPickFolderHandler(P: TTina4PickProc);
+function Tina4PickFolder: string;                              // the chosen folder's whole path
 { The newest picture from a live <camera-view id=ElementId>, as JPEG bytes. }
 procedure Tina4SetCameraFrameHandler(P: TTina4FrameProc);
 function Tina4CameraFrame(const ElementId: string): TBytes;
@@ -473,6 +475,7 @@ end;
 
 var
   GPickHook: TTina4PickProc = nil;
+  GPickFolderHook: TTina4PickProc = nil;
   GFrameHook: TTina4FrameProc = nil;
 
 procedure Tina4SetPickFileHandler(P: TTina4PickProc);
@@ -483,6 +486,16 @@ end;
 function Tina4PickFile: string;
 begin
   if Assigned(GPickHook) then Result := GPickHook() else Result := '';
+end;
+
+procedure Tina4SetPickFolderHandler(P: TTina4PickProc);
+begin
+  GPickFolderHook := P;
+end;
+
+function Tina4PickFolder: string;
+begin
+  if Assigned(GPickFolderHook) then Result := GPickFolderHook() else Result := '';
 end;
 
 procedure Tina4SetCameraFrameHandler(P: TTina4FrameProc);
