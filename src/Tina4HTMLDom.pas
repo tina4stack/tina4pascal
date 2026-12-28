@@ -1413,10 +1413,10 @@ begin
   Result := SelectorSpecificityOf(Selector);
 end;
 
-// FPC trunk (3.3.1+) changed Generics.Defaults' comparison-func signature from
-// constref to const; guard so the engine builds on both 3.2.2 (all shipping
-// shells) and the trunk toolchain the watchOS target requires.
-function CompareCSSRules({$if defined(FPC_FULLVERSION) and (FPC_FULLVERSION >= 30301)}const{$else}constref{$endif} A, B: TCSSRule): Integer;
+// FPC 3.2.4 and trunk (3.3.1+) have Generics.Defaults' comparison function take
+// const where 3.2.2 has constref; guard so the engine builds on all three
+// (Homebrew ships 3.2.4, the watchOS target needs trunk).
+function CompareCSSRules({$if defined(FPC_FULLVERSION) and (FPC_FULLVERSION >= 30204)}const{$else}constref{$endif} A, B: TCSSRule): Integer;
 begin
   Result := SelectorSpecificityOf(A.Selector) - SelectorSpecificityOf(B.Selector);
   if Result = 0 then
