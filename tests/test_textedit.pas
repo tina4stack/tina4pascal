@@ -17,6 +17,7 @@ procedure Send(const Args: string); begin Sent := Sent + '<' + TinaAttr('msg', '
 procedure Edited(const Args: string); begin Inc(Edits); end;
 function Tick: Boolean; begin Inc(Ticks); Result := Ticks = 2; end;
 function Picker: string; begin Result := '/tmp/a file.txt'; end;
+function FolderPicker: string; begin Result := '/tmp/a folder'; end;
 procedure Frame; begin TinaFrame(400, 300, 1); end;
 procedure TapAt(px, py: Single); begin TinaTouch(0, px, py); TinaTouch(1, px, py); Frame; end;
 procedure TapId(const Id: string);
@@ -117,6 +118,10 @@ begin
   Check(Tina4PickFile = '', 'no picker: nothing is chosen');
   Tina4SetPickFileHandler(Picker);
   Check(Tina4PickFile = '/tmp/a file.txt', 'a picked file comes back');
+  Check(Tina4PickFolder = '', 'no folder picker: nothing is chosen');
+  Tina4SetPickFolderHandler(FolderPicker);
+  Check(Tina4PickFolder = '/tmp/a folder', 'a picked folder comes back, and the file picker is left alone');
+  Check(Tina4PickFile = '/tmp/a file.txt', 'as it was');
   // an area with a height of its own shows as many lines as fit, and scrolls
   TinaSetHtml('<body style="margin:0"><textarea id="tall" style="display:block;width:200px;height:88px;box-sizing:border-box;padding:2px;border:0;line-height:20px;font-size:14px"></textarea></body>'); Frame;
   s := ''; for i := 1 to 30 do s := s + 'L' + IntToStr(i) + #10;

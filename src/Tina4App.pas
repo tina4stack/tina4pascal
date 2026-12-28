@@ -425,7 +425,7 @@ begin
   idl := SHBrowseForFolderW(@bi);
   if idl <> nil then
   begin
-    if SHGetPathFromIDListW(idl, @buf[0]) then Result := WideCharToString(@buf[0]);
+    if SHGetPathFromIDListW(idl, @buf[0]) then Result := UTF8Encode(UnicodeString(PWideChar(@buf[0])));
     CoTaskMemFree(idl);
   end;
 end;
@@ -728,6 +728,7 @@ begin
   end;
   InitAppStore;
   Tina4SetPickFileHandler(@WinPickFile);
+  Tina4SetPickFolderHandler(@WinPickFolder);
   Tina4InstallClipboard;
   Tina4InstallLinkOpener;
   LoadUI(TemplateDir, Template, JsonContext);
@@ -916,6 +917,7 @@ begin
   LoadUI(TemplateDir, Template, JsonContext);
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
   Tina4SetPickFileHandler(@LinuxPickFile);
+  Tina4SetPickFolderHandler(@LinuxPickFolder);
   Tina4InstallClipboard;
   Tina4InstallLinkOpener;
   xfd := XConnectionNumber(dpy);
@@ -994,6 +996,7 @@ var
 procedure MacRenderFrame; begin TinaFrame(GMacW, GMacH, 1.0); end;
 procedure MacSaveFrame(const Path: string); begin GShell.Snapshot(Path); end;
 function MacPickFile: string; begin Result := GShell.PickFile; end;
+function MacPickFolder: string; begin Result := GShell.PickFolder; end;
 function MacCameraFrame(const ElementId: string): TBytes; begin Result := GShell.GrabCameraFrame(ElementId); end;
 
 procedure TAppDriver.Paint(Canvas: TTina4Canvas; W, H: Single);
@@ -1108,6 +1111,7 @@ begin
   begin
     GShell.InstallMenu(Title);
     Tina4SetPickFileHandler(@MacPickFile);
+    Tina4SetPickFolderHandler(@MacPickFolder);
     Tina4SetCameraFrameHandler(@MacCameraFrame);
     Tina4InstallClipboard;
     Tina4InstallLinkOpener;
