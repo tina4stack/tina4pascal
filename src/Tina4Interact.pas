@@ -125,8 +125,34 @@ function TinaWantsKeyboard: Integer;
 procedure TinaBlurInput;
 { Toggle the caret blink phase; 1 while a field is focused (keep blinking). }
 function TinaBlinkCaret: Integer;
-{ A typed character: 8=backspace, 10=newline, >=32 printable. }
+{ A typed character: 8=backspace, 127=delete forward, 10=Enter, 13=a new line in
+  a textarea whatever Enter does there (Shift+Enter), >=32 printable. Enter runs
+  the focused field's `onenter` when it has one; without it a textarea takes a
+  new line and an input ignores it. }
 procedure TinaKey(Codepoint: Integer);
+{ Text typed or pasted (UTF-8, any length) goes in at the caret as one edit. A
+  one-line input keeps pasted line ends as spaces. }
+procedure TinaInsert(const Text: string);
+type
+  TTinaCaretMove = (tcmLeft, tcmRight, tcmUp, tcmDown, tcmHome, tcmEnd);
+{ Move the caret in the focused field. }
+procedure TinaCaret(Move: TTinaCaretMove);
+{ Set a field's value from the program; the caret goes to its end. }
+procedure TinaSetValue(const Id, Value: string);
+{ Focus the field with this id from the program (caret at its end). }
+procedure TinaFocus(const Id: string);
+{ How many lines a textarea's text takes at its width (0: no such field). }
+function TinaLinesOf(const Id: string): Integer;
+{ A laid-out element's border box on screen, in CSS px. False: not on the page. }
+function TinaRectOf(const Id: string; out X, Y, W, H: Single): Boolean;
+{ All the text inside an element, or a field's value ('' when it isn't there). }
+function TinaTextOf(const Id: string): string;
+{ ---- A scroller by id. Its place is kept when the page is laid out again. }
+function  TinaScrollTop(const Id: string): Single;
+{ Go to the end at the next frame, after what was just added is laid out. }
+procedure TinaScrollToEnd(const Id: string);
+{ True within a few pixels of the end (a chat follows new text only then). }
+function  TinaAtEnd(const Id: string): Boolean;
 { Focused control kind for IME config: 0 none, 1 text, 2 textarea. }
 function TinaFocusKind: Integer;
 { Move focus to the next text field; returns the new kind (0 = none/at end). }
@@ -1336,14 +1362,54 @@ begin
 end;
 
 { Layout-only rebuild: keep the (mutated) DOM, rebuild boxes from it. }
+type
+  TScrollKept = record Tag: THTMLTag; Top, Left: Single; end;
+var
+  GKept: array of TScrollKept;
+  GToEnd: string = '';                    // id of a scroller to put at its end
+
+procedure KeepScroll(Box: TLayoutBox);
+var i: Integer;
+begin
+  if (Box.Tag <> nil) and ((Box.ScrollTop <> 0) or (Box.ScrollLeft <> 0)) then
+  begin
+    SetLength(GKept, Length(GKept) + 1);
+    with GKept[High(GKept)] do begin Tag := Box.Tag; Top := Box.ScrollTop; Left := Box.ScrollLeft; end;
+  end;
+  for i := 0 to Box.Children.Count - 1 do KeepScroll(Box.Children[i]);
+end;
+
+procedure RestoreScroll;
+var i: Integer; b: TLayoutBox;
+begin
+  for i := 0 to High(GKept) do
+  begin
+    b := FindBoxForTag(GRoot, GKept[i].Tag);
+    if b = nil then Continue;
+    if b.Scrollable  then b.ScrollTop  := Max(0, Min(b.MaxScroll,  GKept[i].Top));
+    if b.ScrollableX then b.ScrollLeft := Max(0, Min(b.MaxScrollX, GKept[i].Left));
+  end;
+  GKept := nil;
+end;
+
 procedure LayoutDoc(W: Single);
+var dragged: THTMLTag;
 begin
   if GParser = nil then begin ParseDoc(W); Exit; end;
+  GKept := nil; dragged := nil;
+  if GRoot <> nil then
+  begin
+    KeepScroll(GRoot);                    // the boxes are made anew; a scroller stays where it was
+    if GDragBox <> nil then dragged := GDragBox.Tag;
+  end;
+  GDragBox := nil;                        // it is freed with the old boxes
   if GEngine <> nil then FreeAndNil(GEngine);
   if GRoot <> nil then FreeAndNil(GRoot);
   GSheet.SetMediaContext(W, GViewH, GDarkMode);   // @media context may have changed
   GEngine := TLayoutEngine.Create(GCanvas, GSheet);
   GRoot := GEngine.Build(GParser.Root, W, GViewH);
+  RestoreScroll;
+  if dragged <> nil then GDragBox := FindBoxForTag(GRoot, dragged);
   GLayoutW := W; GLayoutViewH := GViewH;
   GLayoutDirty := False;
 end;
@@ -2019,8 +2085,10 @@ begin
   if (bb <> nil) and ((bb.Style.BackgroundColor shr 24) <> 0) then Exit(bb.Style.BackgroundColor);
 end;
 
+function BoxOfId(const Id: string): TLayoutBox; forward;
+
 procedure TinaFrame(WPx, HPx: Integer; Density: Single);
-var cssW, cssH: Single;
+var cssW, cssH: Single; toEnd: TLayoutBox;
 begin
   if GCanvas = nil then Exit;
   if Density > 0 then GDensity := Density;
@@ -2052,6 +2120,12 @@ begin
   end;
   GCanvas.FillRect(0, 0, cssW, cssH, DocCanvasBg);
   if GHtml = '' then Exit;
+  if GToEnd <> '' then
+  begin
+    toEnd := BoxOfId(GToEnd);
+    if toEnd <> nil then toEnd.ScrollTop := toEnd.MaxScroll;
+    GToEnd := '';
+  end;
   ScrollFocusedIntoView;
   ClampScroll;
   AnimResetActive;   // paint re-marks it if animated content (<lottie>) is on screen
@@ -2143,6 +2217,101 @@ end;
 
 { A tap landed on Ctrl (already the control ancestor). Mutate the DOM and
   return the TINA_* keyboard/action signal. }
+{ ---- the caret --------------------------------------------------------- }
+
+function CaretOf(Tag: THTMLTag): Integer;      // bytes of the value before it
+var n: Integer;
+begin
+  n := Length(Tag.GetAttribute('value'));
+  Result := Max(0, Min(StrToIntDef(Tag.GetAttribute('_caret'), n), n));
+end;
+
+procedure SetCaret(Tag: THTMLTag; At: Integer);
+begin
+  SetAttr(Tag, '_caret', IntToStr(At));
+  Tina4CaretVisible := True;
+  GLayoutDirty := True;                         // a long line moves with the caret
+end;
+
+{ the letter before / after a place in UTF-8 text }
+function StepBack(const S: string; At: Integer): Integer;
+begin
+  Result := At;
+  if Result > 0 then Dec(Result);
+  while (Result > 0) and ((Ord(S[Result + 1]) and $C0) = $80) do Dec(Result);
+end;
+
+function StepOn(const S: string; At: Integer): Integer;
+begin
+  Result := At;
+  if Result < Length(S) then Inc(Result);
+  while (Result < Length(S)) and ((Ord(S[Result + 1]) and $C0) = $80) do Inc(Result);
+end;
+
+{ The place in the value nearest to X on line Line of a laid-out field. }
+function CaretNear(Box: TLayoutBox; Line: Integer; X: Single): Integer;
+var r: TTextRun; at, next, dots: Integer; left, w: Single;
+begin
+  r := Box.Runs[Line]; at := 0; left := r.X;
+  dots := 1; if SameText(Box.Tag.GetAttribute('type'), 'password') then dots := 3;
+  while at < Length(r.Text) do
+  begin
+    next := StepOn(r.Text, at);
+    w := r.X + GCanvas.MeasureText(Copy(r.Text, 1, next), r.FontSize, r.Styles).Width;
+    if X < (left + w) / 2 then Break;
+    left := w; at := next;
+  end;
+  // past the end of a wrapped line is before the space it ends with, or the
+  // caret would show on the line below
+  if (at = Length(r.Text)) and (at > 0) and (Line < High(Box.EditStarts)) and
+     (Box.EditStarts[Line] + at = Box.EditStarts[Line + 1]) then at := StepBack(r.Text, at);
+  Result := Box.EditStarts[Line] + at div dots;
+end;
+
+procedure CaretToPoint(Tag: THTMLTag; X, DocY: Single);
+var box: TLayoutBox; i: Integer;
+begin
+  if (Tag.GetAttribute('value') = '') or SameText(Tag.TagName, 'codearea') then
+  begin DelAttr(Tag, '_caret'); Exit; end;
+  box := FindBoxForTag(GRoot, Tag);
+  if (box = nil) or (Length(box.EditStarts) = 0) then Exit;
+  i := box.Runs.Count - 1;
+  while (i > 0) and (box.Runs[i].Y > DocY) do Dec(i);
+  SetCaret(Tag, CaretNear(box, i, X));
+end;
+
+procedure TinaCaret(Move: TTinaCaretMove);
+var box: TLayoutBox; val: string; at, line: Integer; x: Single; r: TTextRun;
+begin
+  if GFocusedTag = nil then Exit;
+  val := GFocusedTag.GetAttribute('value'); at := CaretOf(GFocusedTag);
+  case Move of
+    tcmLeft:  begin SetCaret(GFocusedTag, StepBack(val, at)); Exit; end;
+    tcmRight: begin SetCaret(GFocusedTag, StepOn(val, at)); Exit; end;
+  end;
+  // the others go by the lines as they are shown
+  if GLayoutDirty and (GRoot <> nil) then LayoutDoc(GLayoutW);
+  box := FindBoxForTag(GRoot, GFocusedTag);
+  if (box = nil) or (Length(box.EditStarts) = 0) or (box.Runs.Count = 0) then Exit;
+  line := High(box.EditStarts);
+  while (line > 0) and (box.EditStarts[line] > at) do Dec(line);
+  r := box.Runs[line];
+  case Move of
+    tcmHome: SetCaret(GFocusedTag, box.EditStarts[line]);
+    tcmEnd:  SetCaret(GFocusedTag, CaretNear(box, line, 1.0e9));
+  else
+    x := r.X + GCanvas.MeasureText(Copy(r.Text, 1, at - box.EditStarts[line]), r.FontSize, r.Styles).Width;
+    if Move = tcmUp then
+    begin
+      if line > 0 then SetCaret(GFocusedTag, CaretNear(box, line - 1, x))
+      else if box.EditStarts[0] > 0 then SetCaret(GFocusedTag, StepBack(val, box.EditStarts[0]))   // brings the line above into view
+      else SetCaret(GFocusedTag, 0);
+    end
+    else if line < High(box.EditStarts) then SetCaret(GFocusedTag, CaretNear(box, line + 1, x))
+    else SetCaret(GFocusedTag, StepOn(val, Min(Length(val), box.EditStarts[line] + Length(r.Text))));
+  end;
+end;
+
 function HandleControlTap(Ctrl: THTMLTag): Integer;
 var kind: TControlKind; wasFocused: Boolean;
 begin
@@ -2180,7 +2349,8 @@ begin
     ckTextInput, ckTextarea:
       begin
         if Ctrl.HasAttribute('disabled') then Exit;
-        FocusTag(Ctrl); GLayoutDirty := True; GScrollToFocus := True;
+        FocusTag(Ctrl); CaretToPoint(Ctrl, GDownX, GDownY + GScrollY);
+        GLayoutDirty := True; GScrollToFocus := True;
         Result := TINA_SHOW_KBD;
       end;
     ckFile:
@@ -2661,29 +2831,159 @@ begin
   Result := 1;
 end;
 
+{ The focused field has a new value and caret: lay out again and tell the app. }
+procedure Edited(const Val: string; Caret: Integer);
+begin
+  SetAttr(GFocusedTag, 'value', Val);
+  SetCaret(GFocusedTag, Caret);
+  { Fire oninput so app logic can react to the edit — the same contract the
+    range slider uses. This is what makes a live highlighter / editor possible:
+    the handler reads value and rebuilds a highlighted view. }
+  if GFocusedTag.HasAttribute('oninput') then
+    DispatchAction(GFocusedTag.GetAttribute('oninput'));
+end;
+
+procedure InsertRaw(const Text: string);
+var val: string; at: Integer;
+begin
+  val := GFocusedTag.GetAttribute('value'); at := CaretOf(GFocusedTag);
+  Insert(Text, val, at + 1);
+  Edited(val, at + Length(Text));
+end;
+
+procedure TinaInsert(const Text: string);
+var t: string; i: Integer; area: Boolean;
+begin
+  if (GFocusedTag = nil) or (Text = '') then Exit;
+  area := CtrlKind(GFocusedTag) = ckTextarea;
+  t := StringReplace(Text, #13#10, #10, [rfReplaceAll]);
+  for i := Length(t) downto 1 do
+  begin
+    if t[i] = #13 then t[i] := #10;
+    if (t[i] in [#9, #10]) and not area then t[i] := ' '
+    else if (t[i] < ' ') and not (t[i] in [#9, #10]) or (t[i] = #127) then Delete(t, i, 1);
+  end;
+  if t <> '' then InsertRaw(t);
+end;
+
 procedure TinaKey(Codepoint: Integer);
-var val: string;
+var val, action: string; at, other: Integer;
 begin
   if GFocusedTag = nil then Exit;
   val := GFocusedTag.GetAttribute('value');
-  if Codepoint = 8 then
-  begin
-    if Length(val) > 0 then Delete(val, Length(val), 1);
-  end
-  else if Codepoint = 10 then
-  begin // newline: only a textarea keeps it; a single-line input ignores it
-    if CtrlKind(GFocusedTag) = ckTextarea then val := val + #10;
-  end
-  else if Codepoint >= 32 then
-    val := val + Char(Codepoint);
-  SetAttr(GFocusedTag, 'value', val);
-  Tina4CaretVisible := True;
+  at := CaretOf(GFocusedTag);
+  case Codepoint of
+    8:   begin
+           other := StepBack(val, at);
+           if other < at then begin Delete(val, other + 1, at - other); Edited(val, other); end;
+         end;
+    127: begin
+           other := StepOn(val, at);
+           if other > at then begin Delete(val, at + 1, other - at); Edited(val, at); end;
+         end;
+    10, 13:
+         begin
+           action := GFocusedTag.GetAttribute('onenter');
+           if (Codepoint = 10) and (action <> '') then
+           begin
+             DispatchAction(action);
+             if BuiltinsDirty then BuiltinsDirty := False;
+             GLayoutDirty := True;
+           end
+           else if CtrlKind(GFocusedTag) = ckTextarea then InsertRaw(#10);
+         end;
+  else
+    if (Codepoint >= 32) and (Codepoint < 256) then
+      InsertRaw(Char(Codepoint))                 // a shell may send UTF-8 a byte at a time
+    else if Codepoint >= 256 then
+      InsertRaw(UTF8Encode(UnicodeString(WideChar(Codepoint and $FFFF))));
+  end;
+end;
+
+procedure TinaSetValue(const Id, Value: string);
+var t: THTMLTag;
+begin
+  if GParser = nil then Exit;
+  t := FindById(GParser.Root, Id);
+  if t = nil then Exit;
+  SetAttr(t, 'value', Value);
+  DelAttr(t, '_caret');
   GLayoutDirty := True;
-  { Fire oninput so app logic can react to the edit on every keystroke — the same
-    contract the range slider uses. This is what makes a live highlighter / editor
-    possible: the handler reads value and rebuilds a highlighted view. }
-  if GFocusedTag.HasAttribute('oninput') then
-    DispatchAction(GFocusedTag.GetAttribute('oninput'));
+end;
+
+procedure TinaFocus(const Id: string);
+var t: THTMLTag;
+begin
+  if GParser = nil then Exit;
+  t := FindById(GParser.Root, Id);
+  if (t = nil) or not (CtrlKind(t) in [ckTextInput, ckTextarea]) then Exit;
+  if GFocusedTag <> t then DelAttr(t, '_caret');
+  FocusTag(t);
+  GLayoutDirty := True;
+end;
+
+function BoxOfId(const Id: string): TLayoutBox;
+var t: THTMLTag;
+begin
+  Result := nil;
+  if (GParser = nil) or (GRoot = nil) then Exit;
+  if GLayoutDirty then LayoutDoc(GLayoutW);
+  t := FindById(GParser.Root, Id);
+  if t <> nil then Result := FindBoxForTag(GRoot, t);
+end;
+
+function TinaLinesOf(const Id: string): Integer;
+var b: TLayoutBox;
+begin
+  b := BoxOfId(Id);
+  if (b = nil) or (b.ControlKind <> ckTextarea) then Result := 0
+  else Result := GEngine.EditLineCount(b);
+end;
+
+function TinaRectOf(const Id: string; out X, Y, W, H: Single): Boolean;
+var b, up: TLayoutBox; p: THTMLTag;
+begin
+  X := 0; Y := 0; W := 0; H := 0;
+  b := BoxOfId(Id);
+  Result := b <> nil;
+  if not Result then Exit;
+  X := b.X; Y := b.Y - GScrollY; W := b.W; H := b.H;
+  p := b.Tag.Parent;                             // scrollers it sits in
+  while p <> nil do
+  begin
+    up := FindBoxForTag(GRoot, p);
+    if up <> nil then begin X := X - up.ScrollLeft; Y := Y - up.ScrollTop; end;
+    p := p.Parent;
+  end;
+end;
+
+function TinaTextOf(const Id: string): string;
+var t: THTMLTag;
+begin
+  Result := '';
+  if GParser = nil then Exit;
+  t := FindById(GParser.Root, Id);
+  if t = nil then Exit;
+  if CtrlKind(t) in [ckTextInput, ckTextarea] then Result := t.GetAttribute('value') else Result := InnerText(t);
+end;
+
+function TinaScrollTop(const Id: string): Single;
+var b: TLayoutBox;
+begin
+  b := BoxOfId(Id);
+  if b = nil then Result := 0 else Result := b.ScrollTop;
+end;
+
+procedure TinaScrollToEnd(const Id: string);
+begin
+  GToEnd := Id;
+end;
+
+function TinaAtEnd(const Id: string): Boolean;
+var b: TLayoutBox;
+begin
+  b := BoxOfId(Id);
+  Result := (b = nil) or (GToEnd = Id) or (b.ScrollTop >= b.MaxScroll - 4);
 end;
 
 function TinaFocusKind: Integer;
@@ -2712,10 +3012,13 @@ begin
 end;
 
 procedure TinaSetFile(const Name: string);
+var tag: THTMLTag;
 begin
   if (GFileTag = nil) or (Name = '') then Exit;
-  SetAttr(GFileTag, 'value', Name);
+  tag := GFileTag;
+  SetAttr(tag, 'value', Name);
   GFileTag := nil; GLayoutDirty := True;
+  if tag.HasAttribute('onchange') then DispatchAction(tag.GetAttribute('onchange'));
 end;
 
 { Deliver a chosen folder path to the file input that opened the folder picker:

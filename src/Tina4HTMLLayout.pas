@@ -63,6 +63,8 @@ type
     IsSVG: Boolean;                // <svg> replaced element
     SVGRoot: THTMLTag;             // the <svg> node, painted vector at paint time
     ControlKind: TControlKind;
+    EditStarts: array of Integer;  // <input>/<textarea>: where in the value each run
+                                   // starts (bytes before it), for the caret and clicks
     FoldSpots: array of TFoldSpot; // <codearea> fold-arrow hit targets (box-local)
     Scrollable: Boolean;           // overflow-y auto/scroll with an explicit height
     ScrollTop: Single;
@@ -107,6 +109,8 @@ type
     procedure ComputeDecor(const St: TComputedStyle; var FS: TTina4FontStyles;
       out Lines, Sty: Byte; out Col: TTina4Color; out Th, Off: Single);
     function LineHeightOf(const St: TComputedStyle): Single;
+    procedure WrapEditText(const Txt: string; Width, FontSize: Single;
+      Styles: TTina4FontStyles; Lines: TStringList);
     procedure LayoutChildren(Box: TLayoutBox; Tag: THTMLTag;
       const ParentStyle: TComputedStyle; CX, CY, CW: Single; out UsedH: Single);
     function LayoutBlock(Parent: TLayoutBox; Tag: THTMLTag;
@@ -173,6 +177,8 @@ type
     function ResolveContentValue(Tag: THTMLTag; const CV: string): string;
     function ResolveContentFunc(Tag: THTMLTag; const Fn, Arg: string): string;
   public
+    { How many lines a laid-out <textarea>'s text takes, seen or not. }
+    function EditLineCount(Box: TLayoutBox): Integer;
     constructor Create(Canvas: TTina4Canvas; Sheet: TCSSStyleSheet);
     destructor Destroy; override;
     function Build(Root: THTMLTag; ViewportW: Single; ViewportH: Single = 0): TLayoutBox;
@@ -2177,6 +2183,17 @@ begin
 end;
 // PaintModalOverlay is defined after PaintBox/ShiftBoxTree (below).
 
+{ How many bytes of what an <input> SHOWS stand for the first N bytes of its
+  value: the same, but a password shows a 3-byte dot for each. }
+function EditPrefix(Tag: THTMLTag; N: Integer): Integer;
+var len: Integer;
+begin
+  len := Length(Tag.GetAttribute('value'));
+  if N > len then N := len;
+  if N < 0 then N := 0;
+  if SameText(Tag.GetAttribute('type'), 'password') then Result := N * 3 else Result := N;
+end;
+
 { UA fallback chrome for controls the stylesheet didn't style; also the
   focus ring. Shared by MakeControl and RefreshStyles. }
 procedure ApplyControlChrome(var St: TComputedStyle; Kind: TControlKind;
@@ -2453,22 +2470,36 @@ begin
     lines := TStringList.Create;
     try
       txt := StringReplace(txt, #13, '', [rfReplaceAll]);
-      seg := '';
-      for ci := 1 to Length(txt) do
-        if txt[ci] = #10 then begin lines.Add(seg); seg := ''; end
-        else seg := seg + txt[ci];
-      lines.Add(seg);   // final segment (empty if txt ended with a newline)
+      isCode := SameText(Tag.TagName, 'codearea');
+      if isCode then
+      begin
+        seg := '';
+        for ci := 1 to Length(txt) do
+          if txt[ci] = #10 then begin lines.Add(seg); seg := ''; end
+          else seg := seg + txt[ci];
+        lines.Add(seg);   // final segment (empty if txt ended with a newline)
+      end
+      else
+        WrapEditText(txt, Result.W - padH, St.FontSize, FontStylesOf(St), lines);
       // auto-scroll: when the text is taller than the box, show the LAST `rows`
       // lines so the caret line stays visible while typing.
       firstLine := 0;
       if lines.Count > rows then firstLine := lines.Count - rows;
+      if (not isCode) and (firstLine > 0) and Tag.HasAttribute('_caret') then
+      begin
+        // the line being written on is in view, wherever the caret was moved to
+        ci := StrToIntDef(Tag.GetAttribute('_caret'), Length(txt));
+        vi := lines.Count - 1;
+        while (vi > 0) and (PtrInt(lines.Objects[vi]) > ci) do Dec(vi);
+        firstLine := Max(0, Min(firstLine, vi - rows + 1));
+      end;
       // <codearea>: syntax-highlight each line (lang="…"), an optional line-number
       // gutter (line-numbers / linenumbers), and indentation code folding — a ▾/▸
       // arrow beside each foldable line, collapsed ranges hidden with a ⋯ marker.
       // A plain <textarea> is just one flat-coloured run per line.
-      isCode := SameText(Tag.TagName, 'codearea');
       if not isCode then
       begin
+        SetLength(Result.EditStarts, lines.Count - firstLine);
         for i := firstLine to lines.Count - 1 do
         begin
           run.X := St.BorderWidths.Left + St.Padding.Left;
@@ -2478,6 +2509,7 @@ begin
           run.FontWeight := St.FontWeight; run.ShadowColor := 0; run.ShadowDX := 0; run.ShadowDY := 0;
           ComputeDecor(St, run.Styles, run.DecorLines, run.DecorStyle, run.DecorColor, run.DecorThickness, run.DecorOffset);
           run.Text := lines[i];
+          Result.EditStarts[i - firstLine] := PtrInt(lines.Objects[i]);
           Result.Runs.Add(run);
         end;
       end
@@ -2575,11 +2607,82 @@ begin
     run.Y := Max(St.BorderWidths.Top, HalfLeading(Result.H, m));
     if ph <> '' then run.Color := $FF9CA3AF else run.Color := St.Color; run.LetterSpacing := 0;
     if (kind = ckButton) or St.AppearanceNone then    // centre the caption
-      run.X := (Result.W - m.Width) / 2;
+      run.X := (Result.W - m.Width) / 2
+    else if (kind = ckTextInput) and (ph = '') then
+    begin
+      SetLength(Result.EditStarts, 1); Result.EditStarts[0] := 0;
+      if m.Width > Result.W - padH then
+      begin
+        // longer than the field: clip it, and while it is being written in keep
+        // the caret in view
+        Result.MaxScrollX := m.Width - (Result.W - padH);
+        if Tag.IsFocused then
+        begin
+          i := EditPrefix(Tag, StrToIntDef(Tag.GetAttribute('_caret'), MaxInt));
+          run.X := run.X - Max(0, FCanvas.MeasureText(Copy(txt, 1, i), St.FontSize, run.Styles).Width
+                                  + 3 - (Result.W - padH));
+        end;
+      end;
+    end;
     run.FontWeight := St.FontWeight; run.ShadowColor := 0; run.ShadowDX := 0; run.ShadowDY := 0;
     ComputeDecor(St, run.Styles, run.DecorLines, run.DecorStyle, run.DecorColor, run.DecorThickness, run.DecorOffset);
     Result.Runs.Add(run);
   end;
+end;
+
+{ Break a <textarea>'s text into the lines it shows: at its own line ends, and
+  before the word (or, in a word wider than the box, the letter) that does not
+  fit. Each line's Objects[] is the number of bytes of Txt before it. }
+procedure TLayoutEngine.WrapEditText(const Txt: string; Width, FontSize: Single;
+  Styles: TTina4FontStyles; Lines: TStringList);
+var start, i, wordEnd, step: Integer; x, w: Single;
+
+  procedure Cut(Stop: Integer);          // the line is Txt[start..Stop-1]
+  begin
+    Lines.AddObject(Copy(Txt, start, Stop - start), TObject(PtrInt(start - 1)));
+    start := Stop; x := 0;
+  end;
+
+begin
+  start := 1; i := 1; x := 0;
+  while i <= Length(Txt) do
+  begin
+    if Txt[i] = #10 then begin Cut(i); Inc(i); start := i; Continue; end;
+    // a word with the spaces after it
+    wordEnd := i;
+    while (wordEnd <= Length(Txt)) and not (Txt[wordEnd] in [' ', #10]) do Inc(wordEnd);
+    w := FCanvas.MeasureText(Copy(Txt, i, wordEnd - i), FontSize, Styles).Width;
+    if (x > 0) and (x + w > Width) then Cut(i);
+    if w > Width then
+      while i < wordEnd do                // too wide for any line: letter by letter
+      begin
+        step := 1;
+        while (i + step < wordEnd) and ((Ord(Txt[i + step]) and $C0) = $80) do Inc(step);
+        w := FCanvas.MeasureText(Copy(Txt, i, step), FontSize, Styles).Width;
+        if (x > 0) and (x + w > Width) then Cut(i);
+        x := x + w; Inc(i, step);
+      end
+    else
+    begin
+      x := x + w; i := wordEnd;
+    end;
+    while (i <= Length(Txt)) and (Txt[i] = ' ') do
+    begin
+      x := x + FCanvas.MeasureText(' ', FontSize, Styles).Width; Inc(i);
+    end;
+  end;
+  Cut(Length(Txt) + 1);                    // the last line, empty after a final line end
+end;
+
+function TLayoutEngine.EditLineCount(Box: TLayoutBox): Integer;
+var lines: TStringList;
+begin
+  lines := TStringList.Create;
+  try
+    WrapEditText(Box.Tag.GetAttribute('value'), Box.W - Box.Style.Padding.Horz - Box.Style.BorderWidths.Horz,
+      Box.Style.FontSize, FontStylesOf(Box.Style), lines);
+    Result := lines.Count;
+  finally lines.Free; end;
 end;
 
 { Move a laid-out subtree (boxes + runs) by a delta — atomic inline items
@@ -7149,6 +7252,7 @@ var
   r: TTextRun;
   st: TComputedStyle;
   y, innerOfs, thumbH, thumbY, thumbW, thumbX, cx, cy, gy: Single;
+  caretRun: Integer;
   mkImgSz, filterPad: Single;
   filterLayer, layer3D: Integer;
   useLayer, use3D: Boolean;
@@ -8066,16 +8170,19 @@ begin
       // centring formula when there is no run yet
       if Box.Runs.Count > 0 then
       begin
-        r := Box.Runs[Box.Runs.Count - 1];
+        i := Max(0, Min(StrToIntDef(Box.Tag.GetAttribute('_caret'), Length(val)), Length(val)));
+        // the run the caret is on: the last one that starts at or before it
+        caretRun := Box.Runs.Count - 1;
+        while (caretRun > 0) and (caretRun <= High(Box.EditStarts)) and (Box.EditStarts[caretRun] > i) do Dec(caretRun);
+        r := Box.Runs[caretRun];
         cy := r.Y - innerOfs;
         if val <> '' then
         begin
-          if Box.ControlKind = ckTextInput then
+          if caretRun <= High(Box.EditStarts) then
           begin
             // caret at the byte offset carried in '_caret' (default: end)
-            i := StrToIntDef(Box.Tag.GetAttribute('_caret'), Length(val));
-            i := Max(0, Min(i, Length(val)));
-            m := Canvas.MeasureText(Copy(val, 1, i), r.FontSize, r.Styles);
+            i := EditPrefix(Box.Tag, i - Box.EditStarts[caretRun]);
+            m := Canvas.MeasureText(Copy(r.Text, 1, i), r.FontSize, r.Styles);
           end
           else
             m := Canvas.MeasureText(r.Text, r.FontSize, r.Styles);

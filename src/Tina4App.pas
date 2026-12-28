@@ -29,16 +29,16 @@ procedure RunApp(const Title, TemplateDir, Template, JsonContext, IconPath: stri
 implementation
 
 uses
-  SysUtils, Classes, Tina4CanvasPdf, Tina4Events, Tina4Services,
+  SysUtils, Classes, Tina4CanvasPdf, Tina4Events, Tina4Services, Tina4Http,
   Tina4Purchases, Tina4PurchasesLocal,
 {$IFDEF WINDOWS}
-  Windows, ShlObj, ActiveX, Tina4RenderBackend, Tina4ShellWin, Tina4ShellWinD2D, Tina4Interact;
+  Windows, ShlObj, ActiveX, Tina4RenderBackend, Tina4ShellWin, Tina4ShellWinD2D, Tina4Interact, Tina4LinkOpen;
 {$ENDIF}
 {$IFDEF LINUX}
-  ctypes, Unix, Tina4RenderBackend, Tina4ShellLinux, Tina4Interact;
+  ctypes, BaseUnix, Unix, Tina4RenderBackend, Tina4ShellLinux, Tina4Interact, Tina4LinkOpen;
 {$ENDIF}
 {$IFDEF DARWIN}
-  Tina4RenderBackend, Tina4ShellCocoa, Tina4Interact, Tina4LocationMacOS,
+  Tina4RenderBackend, Tina4ShellCocoa, Tina4Interact, Tina4LinkOpen, Tina4LocationMacOS,
   {$IFDEF TINA4_STOREKIT}
   // Mac App Store build (tina4pascal release macos): purchases go through
   // StoreKit 2, the same ios/app/Tina4Store.swift linked into the binary
@@ -196,7 +196,11 @@ end;
 { Replay a UI script headlessly. One command per line (blank / # lines skipped):
     click X Y | down X Y | up X Y | move X Y | drag X Y | hover X Y
     scroll X Y DX DY | key <text...> | enter | tab | backspace | esc
-    dispatch <action> <args...> | snap <file> | wait
+    dispatch <action> <args...> | snap <file>
+    tap <id>              click the middle of an element, wherever it is laid out
+    wait <ms>             let the program's own ticks run for that long
+    until <id> <text...>  the same until the element holds the text (at most 60 s;
+                          then the run ends with exit code 3)
   Render() re-renders the frame after each action; Save(file) writes an image.
   This is deterministic UI automation - the same events, no human. }
 procedure RunScript(const Path: string; Render: TRenderProc; Save: TSaveProc);
@@ -211,6 +215,23 @@ var sl: TStringList; i, k: Integer; line, cmd, rest: string;
     Arg := r;
   end;
   function F(n: Integer): Single; begin F := StrToFloatDef(Arg(n), 0); end;
+  procedure Live(ForMs: Integer; const Id, Text: string);     // ticks run; stops early when Id holds Text
+  var t0: QWord;
+  begin
+    t0 := GetTickCount64;
+    repeat
+      if HttpPump > 0 then Render();
+      if FireAppTick then Render();
+      if (Id <> '') and (Pos(Text, TinaTextOf(Id)) > 0) then Exit;
+      Sleep(10);
+    until Integer(GetTickCount64 - t0) >= ForMs;
+    if Id <> '' then
+    begin
+      Writeln(StdErr, 'script: ', Id, ' never held "', Text, '" but "', TinaTextOf(Id), '"');
+      Halt(3);
+    end;
+  end;
+var tx, ty, tw, th: Single;
 begin
   if not FileExists(Path) then Exit;
   sl := TStringList.Create;
@@ -235,7 +256,7 @@ begin
       else if cmd = 'key' then
       begin
         rest := Copy(line, 5, MaxInt);          // text after "key "
-        for k := 1 to Length(rest) do TinaKey(Ord(rest[k]));
+        TinaInsert(rest);
         Render();
       end
       else if cmd = 'dispatch' then
@@ -252,7 +273,19 @@ begin
         Render();
       end
       else if cmd = 'snap' then Save(Arg(1))
-      else if cmd = 'wait' then {* headless: nothing to wait for *};
+      else if cmd = 'tap' then
+      begin
+        if not TinaRectOf(Arg(1), tx, ty, tw, th) then
+        begin Writeln(StdErr, 'script: no ', Arg(1), ' on the page'); Halt(3); end;
+        TinaTouch(0, tx + tw / 2, ty + th / 2); TinaTouch(1, tx + tw / 2, ty + th / 2); Render();
+      end
+      else if cmd = 'wait' then Live(StrToIntDef(Arg(1), 0), '', '')
+      else if cmd = 'until' then
+      begin
+        rest := Trim(Copy(line, 7, MaxInt)); k := Pos(' ', rest + ' ');
+        Live(60000, Copy(rest, 1, k - 1), Trim(Copy(rest, k + 1, MaxInt)));
+        Render();
+      end;
     end;
   finally sl.Free; end;
 end;
@@ -385,6 +418,82 @@ begin
   end;
 end;
 
+{ comdlg32's file dialog, declared here so no extra unit is linked }
+type
+  TOpenFileNameRec = record
+    lStructSize: DWORD; hwndOwner: HWND; hInstance: HINST;
+    lpstrFilter, lpstrCustomFilter: PWideChar; nMaxCustFilter, nFilterIndex: DWORD;
+    lpstrFile: PWideChar; nMaxFile: DWORD; lpstrFileTitle: PWideChar; nMaxFileTitle: DWORD;
+    lpstrInitialDir, lpstrTitle: PWideChar; Flags: DWORD; nFileOffset, nFileExtension: Word;
+    lpstrDefExt: PWideChar; lCustData: LPARAM; lpfnHook: Pointer; lpTemplateName: PWideChar;
+    pvReserved: Pointer; dwReserved, FlagsEx: DWORD;
+  end;
+function OpenFileDialogW(var ofn: TOpenFileNameRec): BOOL; stdcall; external 'comdlg32.dll' name 'GetOpenFileNameW';
+
+function WinPickFile: string;
+var ofn: TOpenFileNameRec; buf: array[0..32767] of WideChar;
+begin
+  Result := '';
+  FillChar(ofn, SizeOf(ofn), 0); buf[0] := #0;
+  ofn.lStructSize := SizeOf(ofn); ofn.hwndOwner := GHwnd;
+  ofn.lpstrFile := @buf[0]; ofn.nMaxFile := Length(buf);
+  ofn.Flags := $00001000 or $00000800 or $00000008;   // the file and its folder exist; keep our own current folder
+  if OpenFileDialogW(ofn) then Result := UTF8Encode(UnicodeString(PWideChar(@buf[0])));
+end;
+
+function WinClipboardText: string;
+var h: THandle; p: PWideChar;
+begin
+  Result := '';
+  if not OpenClipboard(GHwnd) then Exit;
+  h := GetClipboardData(CF_UNICODETEXT);
+  if h <> 0 then
+  begin
+    p := PWideChar(GlobalLock(h));
+    if p <> nil then begin Result := UTF8Encode(UnicodeString(p)); GlobalUnlock(h); end;
+  end;
+  CloseClipboard;
+end;
+
+{ Keys that are not letters. Letters come by WM_CHAR. }
+procedure WinKeyDown(vk: WPARAM);
+begin
+  case vk of
+    VK_LEFT:   TinaCaret(tcmLeft);
+    VK_RIGHT:  TinaCaret(tcmRight);
+    VK_UP:     TinaCaret(tcmUp);
+    VK_DOWN:   TinaCaret(tcmDown);
+    VK_HOME:   TinaCaret(tcmHome);
+    VK_END:    TinaCaret(tcmEnd);
+    VK_DELETE: TinaKey(127);
+  else Exit;
+  end;
+  WRepaint;
+end;
+
+var
+  GHighHalf: WideChar = #0;      // the first half of a letter outside the 16-bit range
+
+procedure WinChar(wp: WPARAM);
+var c: WideChar;
+begin
+  c := WideChar(Word(wp));
+  if (Ord(c) >= $D800) and (Ord(c) < $DC00) then begin GHighHalf := c; Exit; end;
+  case Ord(c) of
+    8:  TinaKey(8);
+    13: if GetKeyState(VK_SHIFT) < 0 then TinaKey(13) else TinaKey(10);
+    10: TinaKey(13);                                   // Ctrl+Enter
+    22: TinaInsert(WinClipboardText);                  // Ctrl+V
+  else
+    if Ord(c) < 32 then Exit;
+    if (Ord(c) >= $DC00) and (Ord(c) < $E000) then
+      TinaInsert(UTF8Encode(UnicodeString(GHighHalf) + c))
+    else
+      TinaInsert(UTF8Encode(UnicodeString(c)));
+  end;
+  WRepaint;
+end;
+
 function WWndProc(hwnd: HWND; msg: UINT; wp: WPARAM; lp: LPARAM): LRESULT; stdcall;
 var ps: PAINTSTRUCT; dc: HDC; x, y, dz: Integer; fdir: string; prc: PRect;
 begin
@@ -409,15 +518,25 @@ begin
       x := SmallInt(lp and $FFFF); y := SmallInt((lp shr 16) and $FFFF); TinaTouch(0, x, y); WRepaint; end;
     WM_LBUTTONUP: begin GMouseDown := False; ReleaseCapture;
       x := SmallInt(lp and $FFFF); y := SmallInt((lp shr 16) and $FFFF);
-      if TinaTouch(1, x, y) = TINA_PICK_FOLDER then   // a `directory` file input was tapped
-      begin fdir := WinPickFolder; if fdir <> '' then TinaSetFolder(fdir); end;
+      case TinaTouch(1, x, y) of
+        TINA_PICK_FOLDER:                               // a `directory` file input was tapped
+          begin fdir := WinPickFolder; if fdir <> '' then TinaSetFolder(fdir); end;
+        TINA_PICK_FILE:
+          begin fdir := WinPickFile; if fdir <> '' then TinaSetFile(fdir); end;
+      end;
       WRepaint; end;
     WM_MOUSEMOVE: begin x := SmallInt(lp and $FFFF); y := SmallInt((lp shr 16) and $FFFF);
       if GMouseDown then begin TinaTouch(2, x, y); WRepaint; end
       else begin TinaHover(x, y); if TinaTakeMoveRepaint then WRepaint; end; end;
     WM_MOUSEWHEEL: begin dz := SmallInt((wp shr 16) and $FFFF); TinaScrollBy(GW div 2, GH div 2, 0, -dz); WRepaint; end;
-    WM_CHAR: begin TinaKey(Integer(wp)); WRepaint; end;
-    WM_TIMER: if TinaTick = 1 then WRepaint;
+    WM_KEYDOWN: WinKeyDown(wp);
+    WM_CHAR: WinChar(wp);
+    WM_TIMER:
+      begin
+        if HttpPump > 0 then WRepaint;     // replies to HttpGet / HttpPost
+        if FireAppTick then WRepaint;      // the program's own work
+        if TinaTick <> 0 then WRepaint;
+      end;
     WM_DESTROY: begin FreeBackBuffer; if GD2D <> nil then begin GD2D.Free; GD2D := nil; end; PostQuitMessage(0); end;
   else
     Result := DefWindowProcW(hwnd, msg, wp, lp);
@@ -596,6 +715,9 @@ begin
     TinaInit(GCanvas);
   end;
   InitAppStore;
+  Tina4SetPickFileHandler(@WinPickFile);
+  Tina4InstallClipboard;
+  Tina4InstallLinkOpener;
   LoadUI(TemplateDir, Template, JsonContext);
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
   SetWindowTextW(GHwnd, PWideChar(cap));
@@ -612,6 +734,7 @@ const
   PointerMotionMask = 1 shl 6; StructureNotifyMask = 1 shl 17;
   Expose_ = 12; ButtonPress_ = 4; ButtonRelease_ = 5; MotionNotify_ = 6;
   ConfigureNotify_ = 22; ClientMessage_ = 33;
+  KeyPressMask = 1; KeyPress_ = 2; OFF_STATE = 80; OFF_BUTTON = 84;
   OFF_X = 64; OFF_Y = 68; OFF_CFG_W = 56; OFF_CFG_H = 60; OFF_EXPOSE_COUNT = 56; OFF_CM_DATA0 = 56;
 
 function XOpenDisplay(name: PChar): PXDisplay; cdecl; external 'X11';
@@ -630,23 +753,77 @@ function XFreePixmap(d: PXDisplay; p: TXID): cint; cdecl; external 'X11';
 function XCreateGC(d: PXDisplay; drw: TXID; mask: culong; values: Pointer): TGC; cdecl; external 'X11';
 function XCopyArea(d: PXDisplay; src, dst: TXID; gc: TGC; sx, sy: cint; w, h: cuint; dx, dy: cint): cint; cdecl; external 'X11';
 function XFlush(d: PXDisplay): cint; cdecl; external 'X11';
+function XPending(d: PXDisplay): cint; cdecl; external 'X11';
+function XConnectionNumber(d: PXDisplay): cint; cdecl; external 'X11';
+function XLookupString(ev: Pointer; buf: PChar; len: cint; keysym: Pointer; compose: Pointer): cint; cdecl; external 'X11';
 function XNextEvent(d: PXDisplay; ev: Pointer): cint; cdecl; external 'X11';
 function XInternAtom(d: PXDisplay; name: PChar; only_if: cint): TXID; cdecl; external 'X11';
 function XSetWMProtocols(d: PXDisplay; w: TXID; protocols: Pointer; count: cint): cint; cdecl; external 'X11';
 
 function LI32(const ev; off: Integer): cint; begin Result := PInt32(PByte(@ev) + off)^; end;
 
-{ Native Linux folder picker via zenity (the de-facto GTK dialog helper); reads
-  the chosen directory from its stdout. Returns '' if cancelled or zenity absent. }
-function LinuxPickFolder: string;
+{ What a helper program prints, '' when it isn't there or was cancelled. }
+function OutputOf(const Command: string; OneLine: Boolean): string;
 var f: Text; s: string;
 begin
   Result := '';
-  if POpen(f, 'zenity --file-selection --directory 2>/dev/null', 'R') <> 0 then Exit;
-  s := '';
-  if not Eof(f) then ReadLn(f, s);
+  if POpen(f, Command + ' 2>/dev/null', 'R') <> 0 then Exit;
+  while not Eof(f) do
+  begin
+    ReadLn(f, s);
+    if Result <> '' then Result := Result + #10;
+    Result := Result + s;
+    if OneLine then Break;
+  end;
   PClose(f);
-  Result := Trim(s);
+end;
+
+{ Native Linux pickers via zenity (the de-facto GTK dialog helper). }
+function LinuxPickFolder: string;
+begin Result := Trim(OutputOf('zenity --file-selection --directory', True)); end;
+function LinuxPickFile: string;
+begin Result := Trim(OutputOf('zenity --file-selection', True)); end;
+
+{ The clipboard belongs to whichever window filled it; ask through a helper. }
+function LinuxClipboardText: string;
+begin
+  Result := OutputOf('wl-paste -n', False);
+  if Result = '' then Result := OutputOf('xclip -o -selection clipboard', False);
+  if Result = '' then Result := OutputOf('xsel -ob', False);
+end;
+
+procedure LinuxKey(ev: Pointer);
+var sym: culong; buf: array[0..15] of Char; state: Integer; u: UnicodeString; cp: LongWord;
+begin
+  sym := 0;
+  XLookupString(ev, @buf[0], SizeOf(buf), @sym, nil);
+  state := LI32(ev^, OFF_STATE);
+  case sym of
+    $FF08: TinaKey(8);
+    $FF0D, $FF8D: if (state and 1) <> 0 then TinaKey(13) else TinaKey(10);
+    $FF50, $FF95: TinaCaret(tcmHome);
+    $FF51, $FF96: TinaCaret(tcmLeft);
+    $FF52, $FF97: TinaCaret(tcmUp);
+    $FF53, $FF98: TinaCaret(tcmRight);
+    $FF54, $FF99: TinaCaret(tcmDown);
+    $FF57, $FF9C: TinaCaret(tcmEnd);
+    $FFFF, $FF9F: TinaKey(127);
+  else
+    if (state and 4) <> 0 then                           // Ctrl
+    begin
+      if (sym = Ord('v')) or (sym = Ord('V')) then TinaInsert(LinuxClipboardText);
+      Exit;
+    end;
+    if (sym >= $FFAA) and (sym <= $FFB9) then sym := sym - $FF80;   // the number pad
+    // a key's number is its Latin-1 letter, or $01000000 + its Unicode one
+    if ((sym >= $20) and (sym < $7F)) or ((sym >= $A0) and (sym <= $FF)) then cp := sym
+    else if (sym >= $01000100) and (sym <= $0110FFFF) then cp := sym - $01000000
+    else if sym = $20AC then cp := sym                   // the euro has a number of its own
+    else Exit;
+    if cp < $10000 then u := WideChar(cp)
+    else begin u := WideChar($D800 + (cp - $10000) shr 10); u := u + WideChar($DC00 + (cp - $10000) and $3FF); end;
+    TinaInsert(UTF8Encode(u));
+  end;
 end;
 
 { current headless render target (a Pixmap) for --snapshot/--script }
@@ -669,6 +846,7 @@ procedure RunApp(const Title, TemplateDir, Template, JsonContext, IconPath: stri
 var
   dpy: PXDisplay; scr: cint; win, pixmap: TXID; gc: TGC; canvas: TX11Canvas;
   GWv, GHv, pmW, pmH: cint; mouseDown: Boolean; wmDelete: TXID; ev: array[0..191] of Byte; etype: Integer; fdir: string;
+  fds: TFDSet; tv: TTimeVal; xfd: cint;
   snap, dk, dout: string; aw, ah: Integer; overlay: Boolean; ix, iy: Single;
 
   procedure EnsurePixmap;
@@ -716,7 +894,7 @@ begin
     XBlackPixel(dpy, scr), XWhitePixel(dpy, scr));
   XStoreName(dpy, win, PChar(Title));
   XSelectInput(dpy, win, ExposureMask or ButtonPressMask or ButtonReleaseMask or
-    PointerMotionMask or StructureNotifyMask);
+    PointerMotionMask or StructureNotifyMask or KeyPressMask);
   wmDelete := XInternAtom(dpy, 'WM_DELETE_WINDOW', 0);
   XSetWMProtocols(dpy, win, @wmDelete, 1);
   XMapWindow(dpy, win);
@@ -725,18 +903,45 @@ begin
   InitAppStore;
   LoadUI(TemplateDir, Template, JsonContext);
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
+  Tina4SetPickFileHandler(@LinuxPickFile);
+  Tina4InstallClipboard;
+  Tina4InstallLinkOpener;
+  xfd := XConnectionNumber(dpy);
   while True do
   begin
+    { No event waiting: sleep on the display's socket for one frame at most, then
+      let timers, replies and the program itself have their turn. }
+    if XPending(dpy) = 0 then
+    begin
+      fpFD_ZERO(fds); fpFD_SET(xfd, fds);
+      tv.tv_sec := 0; tv.tv_usec := 16000;
+      if fpSelect(xfd + 1, @fds, nil, nil, @tv) <= 0 then
+      begin
+        overlay := HttpPump > 0;
+        if FireAppTick then overlay := True;
+        if TinaTick <> 0 then overlay := True;
+        if overlay then Render;
+        Continue;
+      end;
+    end;
     XNextEvent(dpy, @ev); etype := LI32(ev, 0);
     case etype of
       Expose_: if LI32(ev, OFF_EXPOSE_COUNT) = 0 then Render;
       ConfigureNotify_: if (LI32(ev, OFF_CFG_W) > 0) and (LI32(ev, OFF_CFG_H) > 0) then
         begin GWv := LI32(ev, OFF_CFG_W); GHv := LI32(ev, OFF_CFG_H); end;
-      ButtonPress_: begin mouseDown := True; TinaTouch(0, LI32(ev, OFF_X), LI32(ev, OFF_Y)); Render; end;
-      ButtonRelease_: begin mouseDown := False;
-        if TinaTouch(1, LI32(ev, OFF_X), LI32(ev, OFF_Y)) = TINA_PICK_FOLDER then
-        begin fdir := LinuxPickFolder; if fdir <> '' then TinaSetFolder(fdir); end;
+      ButtonPress_:
+        case LI32(ev, OFF_BUTTON) of
+          1: begin mouseDown := True; TinaTouch(0, LI32(ev, OFF_X), LI32(ev, OFF_Y)); Render; end;
+          4: begin TinaScrollBy(LI32(ev, OFF_X), LI32(ev, OFF_Y), 0, 60); Render; end;     // the wheel is buttons 4 and 5
+          5: begin TinaScrollBy(LI32(ev, OFF_X), LI32(ev, OFF_Y), 0, -60); Render; end;
+        end;
+      ButtonRelease_: if LI32(ev, OFF_BUTTON) = 1 then begin mouseDown := False;
+        case TinaTouch(1, LI32(ev, OFF_X), LI32(ev, OFF_Y)) of
+          TINA_PICK_FOLDER: begin fdir := LinuxPickFolder; if fdir <> '' then TinaSetFolder(fdir); end;
+          TINA_PICK_FILE:   begin fdir := LinuxPickFile; if fdir <> '' then TinaSetFile(fdir); end;
+        end;
         Render; end;
+      KeyPress_: begin LinuxKey(@ev); Render; end;
       MotionNotify_: if mouseDown then begin TinaTouch(2, LI32(ev, OFF_X), LI32(ev, OFF_Y)); Render; end
         else begin TinaHover(LI32(ev, OFF_X), LI32(ev, OFF_Y)); if TinaTakeMoveRepaint then Render; end;
       ClientMessage_: if TXID(PPtrUInt(PByte(@ev) + OFF_CM_DATA0)^) = wmDelete then Break;
@@ -776,6 +981,8 @@ var
   frame and each `snap` captures it. }
 procedure MacRenderFrame; begin TinaFrame(GMacW, GMacH, 1.0); end;
 procedure MacSaveFrame(const Path: string); begin GShell.Snapshot(Path); end;
+function MacPickFile: string; begin Result := GShell.PickFile; end;
+function MacCameraFrame(const ElementId: string): TBytes; begin Result := GShell.GrabCameraFrame(ElementId); end;
 
 procedure TAppDriver.Paint(Canvas: TTina4Canvas; W, H: Single);
 var t0: QWord;
@@ -788,10 +995,11 @@ procedure TAppDriver.Down(X, Y: Single); begin TinaTouch(0, X, Y); Shell.Invalid
 procedure TAppDriver.Up(X, Y: Single);
 var dir: string;
 begin
-  if TinaTouch(1, X, Y) = TINA_PICK_FOLDER then   // a `directory` file input was tapped
-  begin
-    dir := Shell.PickFolder;
-    if dir <> '' then TinaSetFolder(dir);
+  case TinaTouch(1, X, Y) of
+    TINA_PICK_FOLDER:              // a `directory` file input was tapped
+      begin dir := Shell.PickFolder; if dir <> '' then TinaSetFolder(dir); end;
+    TINA_PICK_FILE:
+      begin dir := Shell.PickFile; if dir <> '' then TinaSetFile(dir); end;
   end;
   Shell.Invalidate;
 end;
@@ -801,16 +1009,21 @@ procedure TAppDriver.Scroll(X, Y, DX, DY: Single); begin TinaScrollBy(X, Y, DX, 
 { Keyboard: the shell delivers either a printable string (KeyCode = TK_NONE) or a
   special key. Route it into the focused control the way WM_CHAR does on Windows. }
 procedure TAppDriver.Key(const Chars: string; KeyCode: Integer);
-var i: Integer;
 begin
   case KeyCode of
     TK_RETURN:    TinaKey(10);
-    TK_BACKSPACE, TK_DELETE: TinaKey(8);
+    TK_BACKSPACE: TinaKey(8);
+    TK_DELETE:    TinaKey(127);
     TK_TAB:       TinaFocusNext;
     TK_ESCAPE:    TinaBlurInput;
-    TK_LEFT, TK_RIGHT, TK_UP, TK_DOWN: { no caret movement in the engine } ;
+    TK_LEFT:      TinaCaret(tcmLeft);
+    TK_RIGHT:     TinaCaret(tcmRight);
+    TK_UP:        TinaCaret(tcmUp);
+    TK_DOWN:      TinaCaret(tcmDown);
+    TK_HOME:      TinaCaret(tcmHome);
+    TK_END:       TinaCaret(tcmEnd);
   else
-    for i := 1 to Length(Chars) do TinaKey(Ord(Chars[i]));
+    TinaInsert(Chars);
   end;
   if Shell <> nil then Shell.Invalidate;
 end;
@@ -822,6 +1035,8 @@ begin
 {$ENDIF}
   // a store answered (StoreKit runs off any input event): show the result
   if Tina4PurchaseTakeRepaint and (Shell <> nil) then Shell.Invalidate;
+  if (HttpPump > 0) and (Shell <> nil) then Shell.Invalidate;   // replies to HttpGet / HttpPost
+  if FireAppTick and (Shell <> nil) then Shell.Invalidate;      // the program's own work
   // Blink the text caret ~every 530ms while a field is focused.
   nowMs := GetTickCount64;
   if nowMs - LastCaretMs >= 530 then
@@ -831,7 +1046,7 @@ begin
   end;
   // TinaTick advances the animation clock by real elapsed time and drives momentum.
   // Pace actual repaints adaptively to avoid overloading the CPU.
-  if TinaTick = 1 then
+  if TinaTick <> 0 then
   begin
     nowMs := GetTickCount64;
     thresh := Round(LastPaintMs * 2.5);
@@ -877,6 +1092,14 @@ begin
   GShell.OnKeyDown := @GDriver.Key;        // keyboard input into focused controls
   GShell.OnTick := @GDriver.Tick;
   GShell.Initialize(aw, ah, Title);
+  if not GShell.Headless then
+  begin
+    GShell.InstallMenu(Title);
+    Tina4SetPickFileHandler(@MacPickFile);
+    Tina4SetCameraFrameHandler(@MacCameraFrame);
+    Tina4InstallClipboard;
+    Tina4InstallLinkOpener;
+  end;
   if IconPath <> '' then GShell.SetAppIcon(IconPath);   // Dock / app-switcher icon
   if (snap <> '') or (dk <> '') or (GScript <> '') then
   begin

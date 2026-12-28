@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get update && sudo apt-get install -y fpc libzbar0
+            sudo apt-get update && sudo apt-get install -y fpc libzbar0 libx11-dev xvfb
           else
             brew install fpc zbar
           fi
@@ -37,6 +37,18 @@ jobs:
       - name: Run test suites
         shell: bash
         run: bash tools/tina4pascal test
+      - name: Build the starter app's window, and draw it (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p out/starter && cd examples/starter
+          fpc -Mdelphi -Fu../../src -Fusrc -FE../../out/starter -FU../../out/starter -ostarter main.pas | tail -5
+          printf 'tap count\nwait 50\nsnap ../../out/starter/s.bmp\n' > ../../out/starter/s.txt
+          xvfb-run -a ../../out/starter/starter --script ../../out/starter/s.txt
+          test -s ../../out/starter/s.bmp
+          # and live, with the event loop: it must still be running after three seconds
+          rc=0; timeout 3 xvfb-run -a ../../out/starter/starter || rc=$?
+          test "$rc" = 124
 
   windows-build:
     name: build (windows-latest)

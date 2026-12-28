@@ -15,14 +15,17 @@ unit Tina4SSE;
       the DOM and repaint. Auto-reconnect honours `retry:` and Last-Event-ID.
 
   v1 is plaintext http:// (portable on every FPC target via ssockets). https://
-  (TLS) is a follow-up — reuse each shell's OS stack or openssl. }
+  (TLS) is a follow-up — reuse each shell's OS stack or openssl.
+
+  Post() asks with a body instead (a chat API's streamed reply). It is sent once
+  and never repeated by itself, and OnDone says when it ended and how. }
 
 {$mode delphi}{$H+}
 
 interface
 
 uses
-  SysUtils, Classes, SyncObjs, ssockets, sslsockets, opensslsockets;
+  SysUtils, Classes, SyncObjs, sockets, ssockets, sslsockets, opensslsockets;
 
 type
   { fired once per SSE event; EventName defaults to 'message' }
@@ -44,6 +47,21 @@ type
     procedure Reset;
   end;
 
+  { undoes HTTP's chunked transfer coding; bytes may be fed in any pieces }
+  TChunkedDecoder = class
+  private
+    FLine: string;       // a size line (or the CRLF after a chunk) not whole yet
+    FLeft: Integer;      // bytes of the current chunk still to come
+    FInData: Boolean;
+  public
+    Finished: Boolean;   // the last (empty) chunk was seen
+    function Feed(const Raw: string): string;
+  end;
+
+  { fired once when a Post ended: the HTTP status (0: no connection), and what
+    went wrong ('' when nothing did; the server's own words when it refused) }
+  TSSEDoneProc = procedure(Status: Integer; const Error: string) of object;
+
   TTina4SSE = class;
 
   TSSEThread = class(TThread)
@@ -56,7 +74,7 @@ type
   end;
 
   { queued (name,data,id) waiting for the UI thread to fire it }
-  TSSEQueued = record EventName, Data, Id: string; end;
+  TSSEQueued = record EventName, Data, Id: string; Done: Boolean; Status: Integer; end;
 
   TTina4SSE = class
   private
@@ -68,13 +86,22 @@ type
     FQueue: array of TSSEQueued;
     FLastId: string;
     FStop: Boolean;
+    FPost: Boolean;              // one POST, no reconnecting
+    FBody, FContentType: string;
+    FSock: TInetSocket;          // the open connection, under FLock, so Close can end it
+    procedure Hold(Sock: TInetSocket);
+    procedure EnqueueDone(Status: Integer; const Error: string);
     procedure Enqueue(const EventName, Data, Id: string);
   public
     OnEvent: TSSEEventProc;    // fired on the UI thread from Drain
+    OnDone: TSSEDoneProc;      // Post only; fired on the UI thread from Drain
+    Headers: string;           // more request headers, one "Name: Value" a line
     constructor Create(const Url: string);
     destructor Destroy; override;
     procedure Open;
-    procedure Close;
+    { Ask with a body and stream the reply. Sent once, never repeated. }
+    procedure Post(const Body, ContentType: string);
+    procedure Close;           // ends the connection at once
     { UI thread: fire queued events on OnEvent. Call from the shell ticker. }
     procedure Drain;
     property Host: string read FHost;
@@ -170,6 +197,37 @@ begin
   end;
 end;
 
+{ ---- TChunkedDecoder ---------------------------------------------------- }
+
+function TChunkedDecoder.Feed(const Raw: string): string;
+var i, n, p: Integer; size: string;
+begin
+  Result := ''; i := 1;
+  while (i <= Length(Raw)) and not Finished do
+    if FInData then
+    begin
+      n := Length(Raw) - i + 1; if n > FLeft then n := FLeft;
+      Result := Result + Copy(Raw, i, n);
+      Inc(i, n); Dec(FLeft, n);
+      if FLeft = 0 then FInData := False;
+    end
+    else
+    begin
+      if Raw[i] = #10 then
+      begin
+        size := Trim(FLine); FLine := '';
+        p := Pos(';', size); if p > 0 then size := Trim(Copy(size, 1, p - 1));   // chunk extensions
+        if size <> '' then                                   // '' is the CRLF that ends a chunk
+        begin
+          FLeft := StrToIntDef('$' + size, 0);
+          if FLeft = 0 then Finished := True else FInData := True;
+        end;
+      end
+      else FLine := FLine + Raw[i];
+      Inc(i);
+    end;
+end;
+
 { ---- TSSEThread (worker) ------------------------------------------------ }
 
 constructor TSSEThread.Create(AOwner: TTina4SSE);
@@ -179,11 +237,23 @@ begin
   inherited Create(False);
 end;
 
+function HeaderOf(const Head, Name: string): string;   // '' when it isn't there
+var p, q: Integer; h: string;
+begin
+  Result := '';
+  h := #13#10 + Head + #13#10;
+  p := Pos(#13#10 + LowerCase(Name) + ':', LowerCase(h));
+  if p = 0 then Exit;
+  Inc(p, Length(Name) + 3);
+  q := p; while h[q] <> #13 do Inc(q);
+  Result := Trim(Copy(h, p, q - p));
+end;
+
 procedure TSSEThread.Execute;
 var
   sock: TInetSocket; parser: TSSEParser; req, chunk: string;
-  buf: array[0..4095] of Byte; n, i, headerEnd: Integer; raw: string; inBody: Boolean;
-  retry: Integer;
+  buf: array[0..4095] of Byte; n, i, headerEnd: Integer; raw, head, said, wrong, line: string; inBody: Boolean;
+  retry, status, want: Integer; chunks: TChunkedDecoder; lines: TStringList;
 begin
   parser := TSSEParser.Create;
   parser.OnEvent := FOwner.Enqueue;   // (name,data,id) -> owner queue
@@ -191,8 +261,8 @@ begin
   try
     while not FOwner.FStop do
     begin
-      inBody := False; raw := '';
-      sock := nil;
+      inBody := False; raw := ''; said := ''; wrong := ''; status := 0; want := -1;
+      sock := nil; chunks := nil;
       try
         try
           if FOwner.FSecure then
@@ -201,17 +271,30 @@ begin
           else
             sock := TInetSocket.Create(FOwner.FHost, FOwner.FPort);
         except
-          sock := nil;
+          on E: Exception do begin sock := nil; wrong := E.Message; end;
         end;
         if sock <> nil then
-        begin
-          req := 'GET ' + FOwner.FPath + ' HTTP/1.1'#13#10 +
+        try
+          FOwner.Hold(sock);
+          if FOwner.FPost then req := 'POST ' else req := 'GET ';
+          req := req + FOwner.FPath + ' HTTP/1.1'#13#10 +
                  'Host: ' + FOwner.FHost + #13#10 +
                  'Accept: text/event-stream'#13#10 +
                  'Cache-Control: no-cache'#13#10;
           if FOwner.FLastId <> '' then req := req + 'Last-Event-ID: ' + FOwner.FLastId + #13#10;
-          req := req + 'Connection: keep-alive'#13#10#13#10;
-          sock.Write(req[1], Length(req));
+          lines := TStringList.Create;
+          try
+            lines.Text := FOwner.Headers;
+            for i := 0 to lines.Count - 1 do
+            begin line := Trim(lines[i]); if line <> '' then req := req + line + #13#10; end;
+          finally lines.Free; end;
+          if FOwner.FPost then
+            req := req + 'Content-Type: ' + FOwner.FContentType + #13#10 +
+                   'Content-Length: ' + IntToStr(Length(FOwner.FBody)) + #13#10 +
+                   'Connection: close'#13#10#13#10 + FOwner.FBody
+          else
+            req := req + 'Connection: keep-alive'#13#10#13#10;
+          sock.WriteBuffer(req[1], Length(req));
           while not FOwner.FStop do
           begin
             n := sock.Read(buf, SizeOf(buf));
@@ -221,21 +304,44 @@ begin
             begin
               raw := raw + chunk;
               headerEnd := Pos(#13#10#13#10, raw);
-              if headerEnd > 0 then
-              begin
-                inBody := True;
-                parser.Feed(Copy(raw, headerEnd + 4, MaxInt));
-                raw := '';
-              end;
-            end
-            else
-              parser.Feed(chunk);
+              if headerEnd = 0 then Continue;
+              inBody := True;
+              head := Copy(raw, 1, headerEnd - 1);
+              chunk := Copy(raw, headerEnd + 4, MaxInt);
+              raw := '';
+              status := StrToIntDef(Copy(head, Pos(' ', head) + 1, 3), 0);
+              if Pos('chunked', LowerCase(HeaderOf(head, 'Transfer-Encoding'))) > 0 then
+                chunks := TChunkedDecoder.Create
+              else
+                want := StrToIntDef(HeaderOf(head, 'Content-Length'), -1);
+            end;
+            if want >= 0 then Dec(want, Length(chunk));
+            if chunks <> nil then chunk := chunks.Feed(chunk);
+            if FOwner.FPost and (status div 100 <> 2) then said := said + chunk
+            else parser.Feed(chunk);
+            if (want = 0) or ((chunks <> nil) and chunks.Finished) then Break;   // the whole reply is here
           end;
+          if FOwner.FPost and not FOwner.FStop then
+            if status = 0 then wrong := 'the server closed the connection'
+            else if status div 100 <> 2 then
+            begin wrong := said; if wrong = '' then wrong := 'HTTP ' + IntToStr(status); end
+            else if ((chunks <> nil) and not chunks.Finished) or (want > 0) then
+              wrong := 'the connection was lost before the reply ended';
+        except
+          on E: Exception do wrong := E.Message;
         end;
       finally
+        chunks.Free;
+        FOwner.Hold(nil);
         if sock <> nil then sock.Free;
       end;
+      if FOwner.FPost then
+      begin
+        if not FOwner.FStop then FOwner.EnqueueDone(status, wrong);
+        Break;                                 // a POST is asked once
+      end;
       if FOwner.FStop then Break;
+      parser.FBuf := '';                       // half a line from the old connection isn't part of the new one
       // reconnect after the retry interval (Last-Event-ID carried in FOwner)
       FOwner.FLastId := parser.LastId;
       retry := parser.RetryMs; if retry < 500 then retry := 500;
@@ -271,9 +377,39 @@ begin
   try
     n := Length(FQueue); SetLength(FQueue, n + 1);
     FQueue[n].EventName := EventName; FQueue[n].Data := Data; FQueue[n].Id := Id;
+    FQueue[n].Done := False;
   finally
     FLock.Leave;
   end;
+end;
+
+procedure TTina4SSE.EnqueueDone(Status: Integer; const Error: string);
+var n: Integer;
+begin
+  FLock.Enter;
+  try
+    n := Length(FQueue); SetLength(FQueue, n + 1);
+    FQueue[n].Done := True; FQueue[n].Status := Status; FQueue[n].Data := Error;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+{ Remember the open connection, or forget it before it is freed. }
+procedure TTina4SSE.Hold(Sock: TInetSocket);
+begin
+  FLock.Enter;
+  try
+    FSock := Sock;
+    if FStop and (Sock <> nil) then fpShutdown(Sock.Handle, 2);
+  finally FLock.Leave; end;
+end;
+
+procedure TTina4SSE.Post(const Body, ContentType: string);
+begin
+  Close;
+  FPost := True; FBody := Body; FContentType := ContentType;
+  Open;
 end;
 
 procedure TTina4SSE.Open;
@@ -286,6 +422,9 @@ end;
 procedure TTina4SSE.Close;
 begin
   FStop := True;
+  // a reader waiting on a quiet server wakes when its connection is shut
+  FLock.Enter;
+  try if FSock <> nil then fpShutdown(FSock.Handle, 2); finally FLock.Leave; end;
   if FThread <> nil then
   begin
     FThread.WaitFor;
@@ -304,7 +443,8 @@ begin
     FLock.Leave;
   end;
   for i := 0 to High(items) do
-    if Assigned(OnEvent) then OnEvent(items[i].EventName, items[i].Data, items[i].Id);
+    if items[i].Done then begin if Assigned(OnDone) then OnDone(items[i].Status, items[i].Data); end
+    else if Assigned(OnEvent) then OnEvent(items[i].EventName, items[i].Data, items[i].Id);
 end;
 
 end.

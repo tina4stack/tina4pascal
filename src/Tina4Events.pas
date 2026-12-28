@@ -49,6 +49,17 @@ procedure OnDocumentReady(Proc: TTina4ReadyProc);
 { Called by the page loader (Tina4Interact.ParseDoc): run every ready proc. }
 procedure FireDocumentReady;
 
+type
+  { Runs on the main thread, many times a second, for as long as the window is
+    open. True: something on the page changed, draw it. }
+  TTina4TickProc = function: Boolean;
+
+{ Let the program itself run between events: read a child process, drain a
+  stream, move a progress bar. RunApp fires it from its timer. }
+procedure OnAppTick(Proc: TTina4TickProc);
+{ Called by the host: run every tick proc. True when any asked for a repaint. }
+function FireAppTick: Boolean;
+
 implementation
 
 uses SysUtils;
@@ -67,6 +78,24 @@ procedure FireDocumentReady;
 var i: Integer;
 begin
   for i := 0 to High(ReadyProcs) do ReadyProcs[i]();
+end;
+
+var
+  TickProcs: array of TTina4TickProc;
+
+procedure OnAppTick(Proc: TTina4TickProc);
+begin
+  if not Assigned(Proc) then Exit;
+  SetLength(TickProcs, Length(TickProcs) + 1);
+  TickProcs[High(TickProcs)] := Proc;
+end;
+
+function FireAppTick: Boolean;
+var i: Integer;
+begin
+  Result := False;
+  for i := 0 to High(TickProcs) do
+    if TickProcs[i]() then Result := True;
 end;
 
 type
