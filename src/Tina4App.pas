@@ -193,6 +193,16 @@ begin
   Halt(0);
 end;
 
+{ A line for whoever started the program. A Windows program without a console has no StdErr of its own: writing to it
+  puts up a message box, and a script would wait there for a click nobody makes. A pipe it was given still works. }
+procedure SayError(const S: string);
+var h: THandle; line: string;
+begin
+  line := S + LineEnding;
+  h := {$IFDEF WINDOWS}GetStdHandle(STD_ERROR_HANDLE){$ELSE}StdErrorHandle{$ENDIF};
+  if (h <> 0) and (h <> THandle(-1)) then FileWrite(h, line[1], Length(line));
+end;
+
 { Replay a UI script headlessly. One command per line (blank / # lines skipped):
     click X Y | down X Y | up X Y | move X Y | drag X Y | hover X Y
     scroll X Y DX DY | key <text...> | enter | tab | backspace | esc
@@ -227,7 +237,7 @@ var sl: TStringList; i, k: Integer; line, cmd, rest: string;
     until Integer(GetTickCount64 - t0) >= ForMs;
     if Id <> '' then
     begin
-      Writeln(StdErr, 'script: ', Id, ' never held "', Text, '" but "', TinaTextOf(Id), '"');
+      SayError('script: ' + Id + ' never held "' + Text + '" but "' + TinaTextOf(Id) + '"');
       Halt(3);
     end;
   end;
@@ -277,7 +287,7 @@ begin
       else if cmd = 'tap' then
       begin
         if not TinaRectOf(Arg(1), tx, ty, tw, th) then
-        begin Writeln(StdErr, 'script: no ', Arg(1), ' on the page'); Halt(3); end;
+        begin SayError('script: no ' + Arg(1) + ' on the page'); Halt(3); end;
         TinaTouch(0, tx + tw / 2, ty + th / 2); TinaTouch(1, tx + tw / 2, ty + th / 2); Render();
       end
       else if cmd = 'wait' then Live(StrToIntDef(Arg(1), 0), '', '')
@@ -868,7 +878,7 @@ var
 begin
   GWv := W; GHv := H; pixmap := 0; pmW := 0; pmH := 0; mouseDown := False;
   dpy := XOpenDisplay(nil);
-  if dpy = nil then begin Writeln('cannot open X display (set DISPLAY)'); Halt(1); end;
+  if dpy = nil then begin SayError('cannot open X display (set DISPLAY)'); Halt(1); end;
   scr := XDefaultScreen(dpy);
   gc := XCreateGC(dpy, XRootWindow(dpy, scr), 0, nil);
   aw := GWv; ah := GHv; ParseArgs(snap, aw, ah, overlay, dk, dout, ix, iy); GWv := aw; GHv := ah;
