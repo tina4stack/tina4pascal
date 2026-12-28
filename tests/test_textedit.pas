@@ -101,6 +101,11 @@ begin
   TinaSetViewHtml('in', '<div style="height:900px">more</div>'); TinaScrollToEnd('list'); Frame;
   Check(Abs(TinaScrollTop('list') - 840) < 0.01, 'asked to, it goes to its end');
   Check(TinaAtEnd('list'), 'and says it is there');
+  TinaSetViewHtml('other', '<div id="small" style="height:40px;overflow-y:auto"><div style="height:200px">s</div></div>'); Frame;
+  TinaSetViewHtml('in', '<div style="height:1000px">more</div>');
+  TinaScrollToEnd('list'); TinaScrollToEnd('small'); Frame;
+  Check(TinaAtEnd('list') and TinaAtEnd('small') and (Abs(TinaScrollTop('small') - 160) < 0.01), 'two of them can be sent there at once');
+  TinaSetViewHtml('other', 'changed'); TinaSetViewHtml('in', '<div style="height:900px">more</div>'); Frame;
   TinaScrollBy(x + 5, y + 5, 0, 200); Frame;
   Check(not TinaAtEnd('list'), 'and that it is not, after scrolling up');
   TinaSetViewHtml('list', '<div id="in">new</div>'); Frame;

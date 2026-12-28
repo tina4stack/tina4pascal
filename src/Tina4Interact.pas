@@ -1378,7 +1378,7 @@ type
   TScrollKept = record Tag: THTMLTag; Top, Left: Single; end;
 var
   GKept: array of TScrollKept;
-  GToEnd: string = '';                    // id of a scroller to put at its end
+  GToEnd: string = '';                    // ids of the scrollers to put at their ends, a line each
 
 procedure KeepScroll(Box: TLayoutBox);
 var i: Integer;
@@ -2132,11 +2132,11 @@ begin
   end;
   GCanvas.FillRect(0, 0, cssW, cssH, DocCanvasBg);
   if GHtml = '' then Exit;
-  if GToEnd <> '' then
+  while GToEnd <> '' do
   begin
-    toEnd := BoxOfId(GToEnd);
+    toEnd := BoxOfId(Copy(GToEnd, 1, Pos(#10, GToEnd) - 1));
     if toEnd <> nil then toEnd.ScrollTop := toEnd.MaxScroll;
-    GToEnd := '';
+    Delete(GToEnd, 1, Pos(#10, GToEnd));
   end;
   ScrollFocusedIntoView;
   ClampScroll;
@@ -3037,14 +3037,14 @@ end;
 
 procedure TinaScrollToEnd(const Id: string);
 begin
-  GToEnd := Id;
+  if Pos(#10 + Id + #10, #10 + GToEnd) = 0 then GToEnd := GToEnd + Id + #10;
 end;
 
 function TinaAtEnd(const Id: string): Boolean;
 var b: TLayoutBox;
 begin
   b := BoxOfId(Id);
-  Result := (b = nil) or (GToEnd = Id) or (b.ScrollTop >= b.MaxScroll - 4);
+  Result := (b = nil) or (Pos(#10 + Id + #10, #10 + GToEnd) > 0) or (b.ScrollTop >= b.MaxScroll - 4);
 end;
 
 function TinaFocusKind: Integer;

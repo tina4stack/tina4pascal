@@ -16,6 +16,7 @@ arrives, keep its place in a list that grows, and take a file or a camera pictur
 - [x] `--script`: `tap ID`, `wait MS`, `until ID TEXT`, `limit MS` (how long an `until` waits)
 - [x] `<textarea>` keeps its CSS height, shows the lines that fit, scrolls under the wheel and after the caret, and
       measures in its own font
+- [x] `TinaScrollToEnd` takes more than one scroller to its end in a frame
 - [x] A script that fails says why where there is no console
 - [x] Linux: rounded borders are round, and rounded corners are smooth
 - [x] `TinaSetAttr`: change one attribute without replacing the element
@@ -33,7 +34,7 @@ arrives, keep its place in a list that grows, and take a file or a camera pictur
 ## Tests (real)
 - [x] `tests/test_sse_post.pas`: 11 checks against a server inside the test that cuts its chunks in awkward places.
       With the chunk decoder taken out, 3 fail
-- [x] `tests/test_textedit.pas`: 38 checks; the 6 on a tall textarea failed before the change
+- [x] `tests/test_textedit.pas`: 39 checks; the 6 on a tall textarea and the one on two lists failed before the change
 - [x] `tests/test_app_layout.pas`: 11 checks on the frame of an app: a bar, a list that scrolls, a line to write in. Before the
       fixes below 4 of its first 7 failed
 - [x] All 225 picture comparisons still match
