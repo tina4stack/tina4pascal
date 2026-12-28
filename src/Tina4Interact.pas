@@ -338,6 +338,8 @@ var
   GDragBox: TLayoutBox = nil;
   GMoved: Boolean = False;
   // interaction state
+  GAreaTag: THTMLTag = nil;      // the <textarea> scrolled last: only compared, never read
+  GAreaRest: Single = 0;         // and the part of a line it has still to go
   GFocusedTag: THTMLTag = nil;   // focused text/textarea control (nil = none)
   GAutoKeyboard: Boolean = False;
   GDemo: Boolean = False;
@@ -1376,7 +1378,7 @@ type
   TScrollKept = record Tag: THTMLTag; Top, Left: Single; end;
 var
   GKept: array of TScrollKept;
-  GToEnd: string = '';                    // id of a scroller to put at its end
+  GToEnd: string = '';                    // ids of the scrollers to put at their ends, a line each
 
 procedure KeepScroll(Box: TLayoutBox);
 var i: Integer;
@@ -2130,11 +2132,11 @@ begin
   end;
   GCanvas.FillRect(0, 0, cssW, cssH, DocCanvasBg);
   if GHtml = '' then Exit;
-  if GToEnd <> '' then
+  while GToEnd <> '' do
   begin
-    toEnd := BoxOfId(GToEnd);
+    toEnd := BoxOfId(Copy(GToEnd, 1, Pos(#10, GToEnd) - 1));
     if toEnd <> nil then toEnd.ScrollTop := toEnd.MaxScroll;
-    GToEnd := '';
+    Delete(GToEnd, 1, Pos(#10, GToEnd));
   end;
   ScrollFocusedIntoView;
   ClampScroll;
@@ -2258,6 +2260,14 @@ begin
   while (Result < Length(S)) and ((Ord(S[Result + 1]) and $C0) = $80) do Inc(Result);
 end;
 
+{ How wide the first Bytes of a run are, in its own font. }
+function RunWidth(const R: TTextRun; Bytes: Integer): Single;
+begin
+  GCanvas.FontFamily := R.FontFamily;
+  Result := GCanvas.MeasureText(Copy(R.Text, 1, Bytes), R.FontSize, R.Styles).Width;
+  GCanvas.FontFamily := '';
+end;
+
 { The place in the value nearest to X on line Line of a laid-out field. }
 function CaretNear(Box: TLayoutBox; Line: Integer; X: Single): Integer;
 var r: TTextRun; at, next, dots: Integer; left, w: Single;
@@ -2267,7 +2277,7 @@ begin
   while at < Length(r.Text) do
   begin
     next := StepOn(r.Text, at);
-    w := r.X + GCanvas.MeasureText(Copy(r.Text, 1, next), r.FontSize, r.Styles).Width;
+    w := r.X + RunWidth(r, next);
     if X < (left + w) / 2 then Break;
     left := w; at := next;
   end;
@@ -2283,6 +2293,7 @@ var box: TLayoutBox; i: Integer;
 begin
   if (Tag.GetAttribute('value') = '') or SameText(Tag.TagName, 'codearea') then
   begin DelAttr(Tag, '_caret'); Exit; end;
+  if GLayoutDirty then LayoutDoc(GLayoutW);     // the lines as they are now, not before the last letter
   box := FindBoxForTag(GRoot, Tag);
   if (box = nil) or (Length(box.EditStarts) = 0) then Exit;
   i := box.Runs.Count - 1;
@@ -2299,7 +2310,8 @@ begin
     tcmLeft:  begin SetCaret(GFocusedTag, StepBack(val, at)); Exit; end;
     tcmRight: begin SetCaret(GFocusedTag, StepOn(val, at)); Exit; end;
   end;
-  // the others go by the lines as they are shown
+  // the others go by the lines as they are shown, with the caret's in view
+  if GFocusedTag.HasAttribute('_top') then begin DelAttr(GFocusedTag, '_seen'); GLayoutDirty := True; end;
   if GLayoutDirty and (GRoot <> nil) then LayoutDoc(GLayoutW);
   box := FindBoxForTag(GRoot, GFocusedTag);
   if (box = nil) or (Length(box.EditStarts) = 0) or (box.Runs.Count = 0) then Exit;
@@ -2310,7 +2322,7 @@ begin
     tcmHome: SetCaret(GFocusedTag, box.EditStarts[line]);
     tcmEnd:  SetCaret(GFocusedTag, CaretNear(box, line, 1.0e9));
   else
-    x := r.X + GCanvas.MeasureText(Copy(r.Text, 1, at - box.EditStarts[line]), r.FontSize, r.Styles).Width;
+    x := r.X + RunWidth(r, at - box.EditStarts[line]);
     if Move = tcmUp then
     begin
       if line > 0 then SetCaret(GFocusedTag, CaretNear(box, line - 1, x))
@@ -2753,11 +2765,35 @@ begin
   Result := CursorAt(GRoot, X / GDensity, Y / GDensity + GScrollY);
 end;
 
+{ A <textarea> under the pointer with more lines than it shows takes the scroll,
+  a whole line at a time, until it is at its end. }
+function AreaScroll(cx, cy, DY: Single): Boolean;
+var tag: THTMLTag; box: TLayoutBox; top, by: Integer; line: Single;
+begin
+  Result := False;
+  if GLayoutDirty then LayoutDoc(GLayoutW);     // or the caret's last move would undo the scroll
+  tag := HitTest(GRoot, cx, cy + GScrollY, GScrollY);
+  if (tag = nil) or (CtrlKind(tag) <> ckTextarea) then Exit;
+  box := FindBoxForTag(GRoot, tag);
+  if (box = nil) or (box.EditLines <= box.EditRows) then Exit;
+  if tag <> GAreaTag then begin GAreaTag := tag; GAreaRest := 0; end;
+  top := StrToIntDef(tag.GetAttribute('_top'), box.EditTop);
+  if ((DY > 0) and (top = 0)) or ((DY < 0) and (top >= box.EditLines - box.EditRows)) then Exit;
+  line := box.H / box.EditRows;
+  if box.Runs.Count > 1 then line := box.Runs[1].Y - box.Runs[0].Y;
+  GAreaRest := GAreaRest - DY / Max(1, line);
+  by := Trunc(GAreaRest); GAreaRest := GAreaRest - by;
+  SetAttr(tag, '_top', IntToStr(Max(0, Min(box.EditLines - box.EditRows, top + by))));
+  if by <> 0 then GLayoutDirty := True;
+  Result := True;
+end;
+
 procedure TinaScrollBy(X, Y, DX, DY: Single);
 var cx, cy: Single; sb: TLayoutBox;
 begin
   if GRoot = nil then Exit;
   cx := X / GDensity; cy := Y / GDensity;
+  if (DY <> 0) and AreaScroll(cx, cy, DY) then Exit;
   sb := FindScrollBox(GRoot, cx, cy + GScrollY);
   if (sb <> nil) and (sb <> GRoot) and
      ((sb.ScrollableX and (sb.MaxScrollX > 0)) or (sb.Scrollable and (sb.MaxScroll > 0))) then
@@ -2922,7 +2958,7 @@ begin
   t := FindById(GParser.Root, Id);
   if t = nil then Exit;
   SetAttr(t, 'value', Value);
-  DelAttr(t, '_caret');
+  DelAttr(t, '_caret'); DelAttr(t, '_top'); DelAttr(t, '_seen');
   GLayoutDirty := True;
 end;
 
@@ -3001,14 +3037,14 @@ end;
 
 procedure TinaScrollToEnd(const Id: string);
 begin
-  GToEnd := Id;
+  if Pos(#10 + Id + #10, #10 + GToEnd) = 0 then GToEnd := GToEnd + Id + #10;
 end;
 
 function TinaAtEnd(const Id: string): Boolean;
 var b: TLayoutBox;
 begin
   b := BoxOfId(Id);
-  Result := (b = nil) or (GToEnd = Id) or (b.ScrollTop >= b.MaxScroll - 4);
+  Result := (b = nil) or (Pos(#10 + Id + #10, #10 + GToEnd) > 0) or (b.ScrollTop >= b.MaxScroll - 4);
 end;
 
 function TinaFocusKind: Integer;
