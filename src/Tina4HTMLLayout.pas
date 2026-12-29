@@ -7460,6 +7460,7 @@ var
   savedPerspD, savedPerspOX, savedPerspOY: Single;   // perspective context save/restore
   stretchF: Single;   // font-stretch horizontal scale for this run
   vAx, vAy, vWc: Single;   // writing-mode:vertical-rl paint frame (top-left + content width)
+  runsCull: Boolean;       // text out of sight is skipped, run by run
   vRotSaved: Boolean;      // a vertical-rl content rotation is open (balance the restore)
   wmRot: Single;
   drawTxt: string;
@@ -8071,10 +8072,20 @@ begin
       gpos[gi] := st.GradStopPos[gi];
     end;
   end;
+  // A box with only part of it in sight: its lines are skipped one by one, by the
+  // same rule as whole boxes, or a block of 5,000 lines draws all of them each
+  // frame. Not while text is selected (the loop gathers the selection's text) nor
+  // for text that is turned or scaled away from where it was laid out.
+  runsCull := (Tina4PaintViewH > 0) and (not GInModalPaint) and (not GSelActive) and
+     (not vRotSaved) and (not st.Transform3DSet) and (not st.TransformMatrixSet) and
+     (st.TransformRotate = 0) and (st.TransformScaleX = 1) and (st.TransformScaleY = 1) and
+     (st.TransformSkewX = 0) and (st.TransformSkewY = 0);
   if not Hidden then
     for i := 0 to Box.Runs.Count - 1 do
     begin
       r := Box.Runs[i];
+      if runsCull and ((r.Y - innerOfs + r.FontSize * 2 <= -PAINT_CULL_MARGIN) or
+         (r.Y - innerOfs >= Tina4PaintViewH + PAINT_CULL_MARGIN)) then Continue;
       drawTxt := r.Text;
       // text selection highlight: paint a blue band behind the selected glyphs
       // (before the text). user-select:none subtrees are never selectable.
