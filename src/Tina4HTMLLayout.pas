@@ -152,6 +152,7 @@ type
     procedure SizeImageBox(const cs: TComputedStyle; CW, iw, ih: Single;
       out oW, oH: Single);
     function MakeControl(Tag: THTMLTag; St: TComputedStyle; AvailW: Single): TLayoutBox;
+    function MakeControlOfWidth(Tag: THTMLTag; const St: TComputedStyle; W: Single): TLayoutBox;
     function LayoutControlBlock(Parent: TLayoutBox; Tag: THTMLTag;
       const St: TComputedStyle; X, Y, AvailW: Single): Single;
     function LayoutFlex(Parent: TLayoutBox; Tag: THTMLTag;
@@ -184,6 +185,7 @@ type
     function ResolveContentFunc(Tag: THTMLTag; const Fn, Arg: string): string;
   public
     { How many lines a laid-out <textarea>'s text takes, seen or not. }
+    function RefreshField(Box: TLayoutBox): Boolean;
     function EditLineCount(Box: TLayoutBox): Integer;
     constructor Create(Canvas: TTina4Canvas; Sheet: TCSSStyleSheet);
     destructor Destroy; override;
@@ -2675,6 +2677,20 @@ begin
   end;
 end;
 
+{ A control exactly W wide, whatever its style says. The style it keeps is its own. }
+function TLayoutEngine.MakeControlOfWidth(Tag: THTMLTag; const St: TComputedStyle; W: Single): TLayoutBox;
+var wide: TComputedStyle;
+begin
+  wide := St;
+  wide.ExplicitWidth := W; wide.BoxSizing := 'border-box';
+  // a height set for the content alone has the edges added, as it was before
+  if (St.ExplicitHeight >= 0) and not SameText(St.BoxSizing, 'border-box') then
+    wide.BoxSizing := St.BoxSizing;
+  Result := MakeControl(Tag, wide, W);
+  Result.W := W;
+  Result.Style.ExplicitWidth := St.ExplicitWidth; Result.Style.BoxSizing := St.BoxSizing;
+end;
+
 { Break a <textarea>'s text into the lines it shows: at its own line ends, and
   before the word (or, in a word wider than the box, the letter) that does not
   fit. Each line's Objects[] is the number of bytes of Txt before it. }
@@ -2749,6 +2765,29 @@ begin
   end;
   for i := 0 to B.Children.Count - 1 do
     ShiftBoxTree(B.Children[i], DX, DY);
+end;
+
+{ What a text field shows was edited: lay out this one box again, where it is.
+  False when that can't be told from the box alone (its height changes, so the
+  page around it does too) and the whole page has to be laid out. }
+function TLayoutEngine.RefreshField(Box: TLayoutBox): Boolean;
+var fresh: TLayoutBox; dx, dy: Single;
+begin
+  Result := False;
+  if (Box.Tag = nil) or not (Box.ControlKind in [ckTextInput, ckTextarea]) or
+     SameText(Box.Tag.TagName, 'codearea') or
+     ((FSheet <> nil) and FSheet.HasValueSelectors) then Exit;
+  fresh := MakeControlOfWidth(Box.Tag, Box.Style, Box.W);
+  try
+    if Abs(fresh.H - Box.H) > 0.01 then Exit;
+    dx := Box.X; dy := Box.Y;
+    ShiftBoxTree(fresh, dx, dy);
+    Box.Runs.Clear; Box.Runs.AddRange(fresh.Runs);
+    Box.EditStarts := Copy(fresh.EditStarts);
+    Box.EditTop := fresh.EditTop; Box.EditRows := fresh.EditRows; Box.EditLines := fresh.EditLines;
+    Box.MaxScrollX := fresh.MaxScrollX;
+    Result := True;
+  finally fresh.Free; end;
 end;
 
 { Reverse the column (block-progression) order of a vertical writing-mode box's
@@ -4460,11 +4499,13 @@ begin
   mT := St.Margin.Top;   if mT = -1 then mT := 0;
   mB := St.Margin.Bottom; if mB = -1 then mB := 0;
   availInner := AvailW - mL - mR;
-  box := MakeControl(Tag, St, availInner);
-  // text-like block control with no explicit width fills the line
+  // text-like block control with no explicit width fills the line, and its text
+  // is laid out for that width
   if (ResolveSize(St.ExplicitWidth, availInner) < 0) and
-     (box.ControlKind in [ckTextInput, ckTextarea, ckSelect]) then
-    box.W := availInner;
+     (ControlKindOf(Tag) in [ckTextInput, ckTextarea, ckSelect]) then
+    box := MakeControlOfWidth(Tag, St, availInner)
+  else
+    box := MakeControl(Tag, St, availInner);
   ShiftBoxTree(box, X + mL, Y + mT);
   Parent.Children.Add(box);
   Result := box.H + mT + mB;
@@ -7460,6 +7501,7 @@ var
   savedPerspD, savedPerspOX, savedPerspOY: Single;   // perspective context save/restore
   stretchF: Single;   // font-stretch horizontal scale for this run
   vAx, vAy, vWc: Single;   // writing-mode:vertical-rl paint frame (top-left + content width)
+  runsCull: Boolean;       // text out of sight is skipped, run by run
   vRotSaved: Boolean;      // a vertical-rl content rotation is open (balance the restore)
   wmRot: Single;
   drawTxt: string;
@@ -8071,10 +8113,20 @@ begin
       gpos[gi] := st.GradStopPos[gi];
     end;
   end;
+  // A box with only part of it in sight: its lines are skipped one by one, by the
+  // same rule as whole boxes, or a block of 5,000 lines draws all of them each
+  // frame. Not while text is selected (the loop gathers the selection's text) nor
+  // for text that is turned or scaled away from where it was laid out.
+  runsCull := (Tina4PaintViewH > 0) and (not GInModalPaint) and (not GSelActive) and
+     (not vRotSaved) and (not st.Transform3DSet) and (not st.TransformMatrixSet) and
+     (st.TransformRotate = 0) and (st.TransformScaleX = 1) and (st.TransformScaleY = 1) and
+     (st.TransformSkewX = 0) and (st.TransformSkewY = 0);
   if not Hidden then
     for i := 0 to Box.Runs.Count - 1 do
     begin
       r := Box.Runs[i];
+      if runsCull and ((r.Y - innerOfs + r.FontSize * 2 <= -PAINT_CULL_MARGIN) or
+         (r.Y - innerOfs >= Tina4PaintViewH + PAINT_CULL_MARGIN)) then Continue;
       drawTxt := r.Text;
       // text selection highlight: paint a blue band behind the selected glyphs
       // (before the text). user-select:none subtrees are never selectable.

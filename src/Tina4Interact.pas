@@ -2239,10 +2239,15 @@ begin
 end;
 
 procedure SetCaret(Tag: THTMLTag; At: Integer);
+var box: TLayoutBox;
 begin
   SetAttr(Tag, '_caret', IntToStr(At));
   Tina4CaretVisible := True;
-  GLayoutDirty := True;                         // a long line moves with the caret
+  // a long line moves with the caret: the field is laid out again, and the page
+  // only when that changes more than the field
+  if GLayoutDirty or GDocDirty or (GRoot = nil) or (GEngine = nil) then begin GLayoutDirty := True; Exit; end;
+  box := FindBoxForTag(GRoot, Tag);
+  if (box = nil) or not GEngine.RefreshField(box) then GLayoutDirty := True;
 end;
 
 { the letter before / after a place in UTF-8 text }
@@ -2968,6 +2973,7 @@ begin
   if GParser = nil then Exit;
   t := FindById(GParser.Root, Id);
   if t = nil then Exit;
+  if t.HasAttribute(LowerCase(Name)) and (t.GetAttribute(LowerCase(Name)) = Value) then Exit;   // it has it already
   SetAttr(t, Name, Value);
   GLayoutDirty := True;
 end;
