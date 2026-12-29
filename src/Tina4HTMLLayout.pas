@@ -125,6 +125,7 @@ type
       const cs, ParentStyle: TComputedStyle; CX, CY, CW: Single);
     function LayoutTable(Parent: TLayoutBox; Tag: THTMLTag;
       const Style: TComputedStyle; X, Y, AvailW: Single): Single;
+    function MeasureIn(const St: TComputedStyle; const Txt: string; FontSize: Single): TTina4TextMetrics;
     function MakeInlineBlock(Tag: THTMLTag; const St: TComputedStyle): TLayoutBox;
     function MakeRubyBox(Tag: THTMLTag; const St: TComputedStyle): TLayoutBox;
     function MakeInlineContainer(Tag: THTMLTag; const St: TComputedStyle;
@@ -1314,6 +1315,18 @@ begin
       CollectInlineText(c, SB);
 end;
 
+{ Text measured in the letters it is drawn in: St's family and weight, not the
+  canvas's own. Whatever the canvas was set to before is put back. }
+function TLayoutEngine.MeasureIn(const St: TComputedStyle; const Txt: string;
+  FontSize: Single): TTina4TextMetrics;
+var fam: string; w: Integer;
+begin
+  fam := FCanvas.FontFamily; w := FCanvas.FontWeight;
+  FCanvas.FontFamily := St.FontFamily; FCanvas.FontWeight := St.FontWeight;
+  Result := FCanvas.MeasureText(Txt, FontSize, FontStylesOf(St));
+  FCanvas.FontFamily := fam; FCanvas.FontWeight := w;
+end;
+
 { Atomic inline-block: measure single-line content, apply padding/border. }
 function TLayoutEngine.MakeInlineBlock(Tag: THTMLTag; const St: TComputedStyle): TLayoutBox;
 var
@@ -1333,7 +1346,7 @@ begin
   finally
     sb.Free;
   end;
-  m := FCanvas.MeasureText(txt, St.FontSize, FontStylesOf(St));
+  m := MeasureIn(St, txt, St.FontSize);
   padH := St.Padding.Horz + St.BorderWidths.Horz;
   padV := St.Padding.Vert + St.BorderWidths.Vert;
   if ResolveSize(St.ExplicitWidth, 0) >= 0 then
@@ -1395,8 +1408,8 @@ begin
 
   baseFS := St.FontSize;
   rtFS := Max(St.FontSize * 0.5, 7);
-  bm := FCanvas.MeasureText(baseTxt, baseFS, FontStylesOf(St));
-  rm := FCanvas.MeasureText(rtTxt, rtFS, FontStylesOf(St));
+  bm := MeasureIn(St, baseTxt, baseFS);
+  rm := MeasureIn(St, rtTxt, rtFS);
   baseW := bm.Width; rtW := rm.Width;
   baseH := LineHeightOf(St);
   if rtTxt = '' then rtH := 0 else rtH := rtFS * 1.2;   // no annotation ⇒ flows as plain text
@@ -2460,7 +2473,7 @@ begin
     Result.W := wChars + padH
   else if (kind = ckButton) or (kind = ckDate) or St.AppearanceNone then
     // shrink-to-fit = text + padding + border (CSS), no extra fudge
-    Result.W := FCanvas.MeasureText(txt, St.FontSize, FontStylesOf(St)).Width + padH
+    Result.W := MeasureIn(St, txt, St.FontSize).Width + padH
   else
     Result.W := Min(240 + padH, AvailW);
 
@@ -5024,6 +5037,7 @@ var
       try
         words.Delimiter := ' ';
         words.StrictDelimiter := True;
+        words.QuoteChar := #0;   // a quote in a sentence is a letter, not a wrapper to take off
         words.DelimitedText := Trim(txt);
         FCanvas.LetterSpacing := St.LetterSpacing;
         FCanvas.FontFamily := St.FontFamily;   // measure in the run's font
@@ -5269,7 +5283,17 @@ var
       if (ResolveSize(cs.ExplicitWidth, CW) >= 0) or HasBlockChild(T, cs) then
         it.Box := MakeInlineContainer(T, cs, CW)
       else
+      begin
         it.Box := MakeInlineBlock(T, cs);
+        // wider than the whole line: its text goes on to the next one inside the
+        // box (CSS shrink-to-fit is never wider than what there is)
+        if (CW > 0) and (it.Box.W > CW) and not SameText(cs.WhiteSpace, 'nowrap')
+           and not SameText(cs.WhiteSpace, 'pre') then
+        begin
+          it.Box.Free;
+          it.Box := MakeInlineContainer(T, cs, CW);
+        end;
+      end;
       it.W := it.Box.W;
       // vertical margins join the line box: they grow the line height (it.H) and
       // sit above/below the baseline (bottom margin edge, the content-less case).
@@ -5279,7 +5303,7 @@ var
       // baseline (CSS); a content-less box (coloured badge) falls to its bottom.
       if it.Box.Runs.Count > 0 then
         it.Ascent := Max(0, cs.Margin.Top) + it.Box.Runs[0].Y
-                   + FCanvas.MeasureText('x', cs.FontSize, FontStylesOf(cs)).Ascent
+                   + MeasureIn(cs, 'x', cs.FontSize).Ascent
       else
         it.Ascent := Max(0, cs.Margin.Top) + it.Box.H + Max(0, cs.Margin.Bottom);
       it.SpaceBefore := (items.Count > 0) and pendingSpace;
@@ -5429,6 +5453,16 @@ var
     end;
   end;
 
+  { The space before a word, in the word's own font. }
+  function WordGap(const w: TInlineItem): Single;
+  begin
+    if w.Box <> nil then   // a box has no font of its own here
+      Exit(FCanvas.MeasureText(' ', w.FontSize, w.Styles).Width);
+    FCanvas.FontFamily := w.FontFamily; FCanvas.FontWeight := w.FontWeight;
+    Result := FCanvas.MeasureText(' ', w.FontSize, w.Styles).Width;
+    FCanvas.FontFamily := ''; FCanvas.FontWeight := 0;
+  end;
+
   procedure FlushLine(startIdx: Integer; var lineItems: TList<Integer>;
     lineTop, lineH: Single; justify: Boolean = False; isLast: Boolean = False);
   var
@@ -5467,7 +5501,7 @@ var
     begin
       it := items[lineItems[k]];
       if it.SpaceBefore and (k > 0) then
-        lineW := lineW + FCanvas.MeasureText(' ', it.FontSize, it.Styles).Width + ParentStyle.WordSpacing;
+        lineW := lineW + WordGap(it) + ParentStyle.WordSpacing;
       lineW := lineW + it.W;
     end;
     // float-aware line box: narrow the available span by any floats overlapping
@@ -5531,7 +5565,7 @@ var
     begin
       it := items[lineItems[k]];
       if it.SpaceBefore and (k > 0) then
-        x := x + FCanvas.MeasureText(' ', it.FontSize, it.Styles).Width + gapExtra + ParentStyle.WordSpacing;
+        x := x + WordGap(it) + gapExtra + ParentStyle.WordSpacing;
       if it.Box <> nil then
       begin
         // the box's own top margin offsets it below the margin-box top that
@@ -5597,7 +5631,7 @@ var
       if it2.LineBreak then begin Inc(Result); cw := 0; Continue; end;
       sw := 0;
       if it2.SpaceBefore and (cw > 0) then
-        sw := FCanvas.MeasureText(' ', it2.FontSize, it2.Styles).Width + ParentStyle.WordSpacing;
+        sw := WordGap(it2) + ParentStyle.WordSpacing;
       if (cw > 0) and (cw + sw + it2.W > w) then begin Inc(Result); cw := it2.W; end
       else cw := cw + sw + it2.W;
     end;
@@ -5643,7 +5677,7 @@ var
         end;
         spaceW := 0;
         if it.SpaceBefore and (lineItems.Count > 0) then
-          spaceW := FCanvas.MeasureText(' ', it.FontSize, it.Styles).Width + ParentStyle.WordSpacing;
+          spaceW := WordGap(it) + ParentStyle.WordSpacing;
         // float-aware usable width: floats overlapping this line's y-range narrow
         // it (so text wraps beside a floated box).
         LineBounds(y, y + Max(lineH, it.H), flw0, flw1);
@@ -6407,7 +6441,7 @@ begin
           sb := TStringBuilder.Create;
           try
             CollectInlineText(cell, sb);
-            m := FCanvas.MeasureText(Trim(CollapseWS(sb.ToString)), cs.FontSize, FontStylesOf(cs));
+            m := MeasureIn(cs, Trim(CollapseWS(sb.ToString)), cs.FontSize);
           finally
             sb.Free;
           end;
