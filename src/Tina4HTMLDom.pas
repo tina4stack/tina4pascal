@@ -189,6 +189,7 @@ type
     FHasPseudo: Boolean;                // any rule targets ::before / ::after
     FHasFirstLetter: Boolean;           // any rule targets ::first-letter
     FHasFirstLine: Boolean;             // any rule targets ::first-line
+    FHasValueSelectors: Boolean;        // any rule asks for a field's value ([value=...])
     FHasCounters: Boolean;              // any rule sets counter-reset/counter-increment
     // Indexed cascade — rules grouped by their routing key so a tag
     // with class "btn" only checks rules that could plausibly match it.
@@ -262,6 +263,7 @@ type
     property HasPseudo: Boolean read FHasPseudo;
     property HasFirstLetter: Boolean read FHasFirstLetter;
     property HasFirstLine: Boolean read FHasFirstLine;
+    property HasValueSelectors: Boolean read FHasValueSelectors;
     property HasCounters: Boolean read FHasCounters;
     property CustomProps: TDictionary<string, string> read FCustomProps;
     { @import URLs found while parsing (in encounter order). The host fetches
@@ -744,6 +746,8 @@ begin
     FHasFirstLetter := True;
   if Rule.SelectorLower.EndsWith(':first-line') then
     FHasFirstLine := True;
+  if Rule.SelectorLower.Contains('[value') then
+    FHasValueSelectors := True;
   if (Rule.Declarations <> nil) and
      (Rule.Declarations.ContainsKey('counter-reset') or
       Rule.Declarations.ContainsKey('counter-increment') or
