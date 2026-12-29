@@ -139,10 +139,13 @@ type
     { Concatenate a 2D affine matrix (CSS matrix(a,b,c,d,e,f)). Default: no-op. }
     procedure TransformMatrix(A, B, C, D, E, F: Single); virtual;
     { Images: LoadImage fetches (http/https or local path) and decodes,
-      returning a handle (-1 on failure) that stays valid for the canvas
-      lifetime; repeated calls with the same Src are cached. Default
+      returning a handle (-1 on failure) that stays valid until ForgetImage or
+      the canvas ends; repeated calls with the same Src are cached. Default
       implementation supports nothing — backends override. }
     function LoadImage(const Src: string): Integer; virtual;
+    { Lets go of the memory a loaded image takes. Its handle draws nothing from
+      then on; the same Src loads afresh. Unknown ones are ignored. }
+    procedure ForgetImage(const Src: string); virtual;
     function ImageSize(Handle: Integer; out W, H: Single): Boolean; virtual;
     procedure DrawImage(Handle: Integer; X, Y, W, H: Single); virtual;
     { Read a local text resource — an HTML partial for `<include src>`, a `.lang`
@@ -1336,6 +1339,17 @@ begin
   Result := DecodeToBaseStore(Src);
 end;
 
+procedure TTina4Canvas.ForgetImage(const Src: string);
+var i, h: Integer;
+begin
+  if FBaseSrc = nil then Exit;
+  i := FBaseSrc.IndexOf(Src);
+  if i < 0 then Exit;
+  h := Integer(PtrInt(FBaseSrc.Objects[i])) - WEBP_HANDLE_BASE;
+  if (h >= 0) and (h < FBaseCount) then begin SetLength(FBasePix[h], 0); FBaseW[h] := 0; FBaseH[h] := 0; end;
+  FBaseSrc.Delete(i);
+end;
+
 function TTina4Canvas.ImageSize(Handle: Integer; out W, H: Single): Boolean;
 var i: Integer;
 begin
@@ -1343,7 +1357,7 @@ begin
   if Handle >= WEBP_HANDLE_BASE then
   begin
     i := Handle - WEBP_HANDLE_BASE;
-    Result := (i >= 0) and (i < FBaseCount);
+    Result := (i >= 0) and (i < FBaseCount) and (Length(FBasePix[i]) > 0);
     if Result then begin W := FBaseW[i]; H := FBaseH[i]; end;
     Exit;
   end;

@@ -202,6 +202,11 @@ procedure TinaSetHeader(const Name, Value: string);
   so the layout re-runs LoadImage and the image drops in. }
 procedure TinaInvalidateLayout;
 
+{ A picture the app is done with: opened pictures are kept for the next time they
+  are drawn, so an app that shows ever new ones hands them back here. One that is
+  still on the page is opened again. }
+procedure TinaForgetImage(const Src: string);
+
 { Dark mode: drives the `@media (prefers-color-scheme: dark)` rules (and its
   :root var overrides). The shell sets it from the OS appearance; relayout re-
   cascades. Off by default (light). }
@@ -3203,6 +3208,12 @@ end;
 
 procedure TinaInvalidateLayout;
 begin
+  GLayoutDirty := True;
+end;
+
+procedure TinaForgetImage(const Src: string);
+begin
+  if GCanvas <> nil then GCanvas.ForgetImage(Src);
   GLayoutDirty := True;
 end;
 

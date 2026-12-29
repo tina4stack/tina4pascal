@@ -1852,7 +1852,7 @@ cmd_test() {
   need_fpc
   fail=0
   clean_src_units   # never let a stray src/*.ppu shadow an engine edit
-  for t in dom keyframe_anim resizedom sparkstress highlight codearea codefold flexrebuild includes qr svg svg_currentcolor picture canvas_arcto canvas_text hover_ancestors small_percent margin_auto flex_label_width box_fonts paint_in_sight field_layout stacked_rows services http docs frond pseudo media webp pdf scanner barcode crypto auth rbacui authflow secrets ssoflow share_items location purchases bundle_paths iframe interact sse sse_post textedit app_layout; do
+  for t in dom keyframe_anim resizedom sparkstress highlight codearea codefold flexrebuild includes qr svg svg_currentcolor picture canvas_arcto canvas_text hover_ancestors small_percent margin_auto flex_label_width box_fonts paint_in_sight field_layout forget_image stacked_rows services http docs frond pseudo media webp pdf scanner barcode crypto auth rbacui authflow secrets ssoflow share_items location purchases bundle_paths iframe interact sse sse_post textedit app_layout; do
     [ -f "$ROOT/tests/test_$t.pas" ] || continue
     o="$BUILD/test/$t"; mkdir -p "$o"
     "$FPC" -Mdelphi -Fu"$SRC" -FE"$o" -FU"$o" "$ROOT/tests/test_$t.pas" >"$o/build.log" 2>&1 \
