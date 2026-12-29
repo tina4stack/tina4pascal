@@ -138,6 +138,7 @@ type
     function PictureW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
     function StacksBlocks(Tag: THTMLTag; const St: TComputedStyle): Boolean;
     function StackedW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
+    function FlexW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
     function MaxContentW(Tag: THTMLTag; const St: TComputedStyle): Single;
     function MakeContainerBox(Tag: THTMLTag; const ParentStyle: TComputedStyle;
       AvailW: Single; const d: string; ForceH: Single = -1): TLayoutBox;
@@ -2940,7 +2941,7 @@ begin
   Result := cs.Padding.Horz + cs.BorderWidths.Horz + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right) + WrappedEdges(only, cs);
 end;
 
-{ Only plain blocks under one another, or list items: the item is as wide as its widest line, not as all of them in a row. }
+{ Only plain blocks and flex boxes under one another, or list items: the item is as wide as its widest line, not as all of them in a row. }
 function TLayoutEngine.StacksBlocks(Tag: THTMLTag; const St: TComputedStyle): Boolean;
 var c: THTMLTag; n: Integer; d: string;
 begin
@@ -2953,10 +2954,41 @@ begin
     begin
       d := LowerCase(TComputedStyle.ForTag(c, St, FSheet).Display);
       if IsFormControlTag(c.TagName) then Exit(False);
-      if (d = 'block') or (d = 'list-item') then Inc(n)
+      if (d = 'block') or (d = 'list-item') or (d = 'flex') then Inc(n)
       else Exit(False);
     end;
   Result := n > 0;
+end;
+
+{ What the items of a flex box take when none of them has to wrap: side by side with the gaps between them, or the widest of a column. }
+function TLayoutEngine.FlexW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
+var c: THTMLTag; cs: TComputedStyle; w, gap: Single; n: Integer; column: Boolean;
+begin
+  Result := 0; n := 0;
+  column := (LowerCase(St.FlexDirection) = 'column') or (LowerCase(St.FlexDirection) = 'column-reverse');
+  for c in Tag.Children do
+  begin
+    if IsTextNode(c) then
+    begin
+      if Trim(c.Text) = '' then Continue;
+      cs := St; w := FCanvas.MeasureText(Trim(c.Text), St.FontSize, FontStylesOf(St)).Width;
+    end
+    else
+    begin
+      cs := TComputedStyle.ForTag(c, St, FSheet);
+      if SameText(cs.Display, 'none') or SameText(cs.CSSPosition, 'absolute') or SameText(cs.CSSPosition, 'fixed') then Continue;
+      w := ResolveSize(cs.ExplicitWidth, CW);
+      if w < 0 then
+        if SameText(cs.Display, 'flex') then w := FlexW(c, cs, CW)
+        else if StacksBlocks(c, cs) then w := StackedW(c, cs, CW)
+        else w := Max(Max(MaxContentW(c, cs), MaxReplacedW(c)), PictureW(c, cs, CW)) + WrappedEdges(c, cs);
+      w := w + cs.Padding.Horz + cs.BorderWidths.Horz + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right);
+    end;
+    Inc(n);
+    if column then Result := Max(Result, w) else Result := Result + w;
+  end;
+  gap := St.ColGap; if gap < 0 then gap := St.FlexGap;
+  if not column and (n > 1) then Result := Result + Max(0, gap) * (n - 1);
 end;
 
 function TLayoutEngine.StackedW(Tag: THTMLTag; const St: TComputedStyle; CW: Single): Single;
@@ -2969,7 +3001,8 @@ begin
     cs := TComputedStyle.ForTag(c, St, FSheet);
     w := ResolveSize(cs.ExplicitWidth, CW);
     if w < 0 then
-      if StacksBlocks(c, cs) then w := StackedW(c, cs, CW)
+      if SameText(cs.Display, 'flex') then w := FlexW(c, cs, CW)
+      else if StacksBlocks(c, cs) then w := StackedW(c, cs, CW)
       else w := Max(MaxContentW(c, cs), PictureW(c, cs, CW)) + WrappedEdges(c, cs);
     Result := Max(Result, w + cs.Padding.Horz + cs.BorderWidths.Horz + Max(0, cs.Margin.Left) + Max(0, cs.Margin.Right));
   end;
