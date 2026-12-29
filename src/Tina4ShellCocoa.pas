@@ -40,6 +40,7 @@ type
     constructor Create;
     destructor Destroy; override;
     function LoadImage(const Src: string): Integer; override;
+    procedure ForgetImage(const Src: string); override;
     function DecodeImagePixels(const Src: string; out W, H: Integer;
       out Pix: TTina4Pixels): Boolean; override;
     function RegisterFont(const Family, Src: string): Boolean; override;
@@ -160,6 +161,12 @@ type
     function AudioProgress(out Playing: Boolean): Single; override;
     function GetMeasuringCanvas: TTina4Canvas; override;
   end;
+
+type
+  TTina4PooledProc = procedure;
+{ Runs Proc and lets go of what it left to be released later. The event loop does
+  this between events; a script has none. }
+procedure Tina4Pooled(Proc: TTina4PooledProc);
 
 implementation
 
@@ -319,6 +326,13 @@ begin
   Result := NSString.stringWithUTF8String(PAnsiChar(S));
 end;
 
+procedure Tina4Pooled(Proc: TTina4PooledProc);
+var pool: NSAutoreleasePool;
+begin
+  pool := NSAutoreleasePool.alloc.init;
+  try Proc(); finally pool.release; end;
+end;
+
 { TCocoaCanvas }
 
 constructor TCocoaCanvas.Create;
@@ -412,6 +426,18 @@ begin
   finally
     CFRelease(url);
   end;
+end;
+
+procedure TCocoaCanvas.ForgetImage(const Src: string);
+var i, h: Integer;
+begin
+  inherited ForgetImage(Src);
+  if not FImageBySrc.Find(Src, i) then Exit;
+  h := Integer(PtrInt(FImageBySrc.Objects[i]));
+  FImageBySrc.Delete(i);
+  if (h < 0) or (h >= FImages.Count) or (FImages[h] = nil) then Exit;
+  NSImage(FImages[h]).release;
+  FImages[h] := nil;
 end;
 
 function TCocoaCanvas.LoadImage(const Src: string): Integer;

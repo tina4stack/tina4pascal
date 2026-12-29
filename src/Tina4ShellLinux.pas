@@ -70,6 +70,7 @@ type
     destructor Destroy; override;
     procedure BeginFrame(ADraw: TDrawable; AW, AH: cint);
     function LoadImage(const Src: string): Integer; override;
+    procedure ForgetImage(const Src: string); override;
     function ImageSize(Handle: Integer; out W, H: Single): Boolean; override;
     procedure DrawImage(Handle: Integer; X, Y, W, H: Single); override;
     procedure FillRect(X, Y, W, H: Single; Color: TTina4Color); override;
@@ -408,6 +409,18 @@ begin
     if Pos('file://', low) = 1 then ext := Copy(Src, 8, MaxInt);
     if FileExists(ext) then Result := ext;
   end;
+end;
+
+procedure TX11Canvas.ForgetImage(const Src: string);
+var i, h: Integer;
+begin
+  inherited ForgetImage(Src);
+  if not FImageSrc.Find(Src, i) then Exit;
+  h := Integer(PtrInt(FImageSrc.Objects[i]));
+  FImageSrc.Delete(i);
+  if (h < 0) or (h > High(FImages)) or (FImages[h].Data = nil) then Exit;
+  FreeMem(FImages[h].Data);
+  FImages[h].Data := nil;
 end;
 
 function TX11Canvas.LoadImage(const Src: string): Integer;

@@ -993,7 +993,8 @@ var
 
 { Cocoa renders through the shell; a --script step builds/refreshes layout via a
   frame and each `snap` captures it. }
-procedure MacRenderFrame; begin TinaFrame(GMacW, GMacH, 1.0); end;
+procedure MacFrame; begin TinaFrame(GMacW, GMacH, 1.0); end;
+procedure MacRenderFrame; begin Tina4Pooled(@MacFrame); end;
 procedure MacSaveFrame(const Path: string); begin GShell.Snapshot(Path); end;
 function MacPickFile: string; begin Result := GShell.PickFile; end;
 function MacPickFolder: string; begin Result := GShell.PickFolder; end;

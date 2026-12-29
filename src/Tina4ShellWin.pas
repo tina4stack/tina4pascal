@@ -53,6 +53,7 @@ type
       top-down DIB pixels so blend-modes and backdrop-filter can read/write them. }
     procedure BeginFrame(ADC: HDC; DestBits: PByte; DW, DH: Integer);
     function LoadImage(const Src: string): Integer; override;
+    procedure ForgetImage(const Src: string); override;
     function ImageSize(Handle: Integer; out W, H: Single): Boolean; override;
     procedure DrawImage(Handle: Integer; X, Y, W, H: Single); override;
     procedure FillRect(X, Y, W, H: Single; Color: TTina4Color); override;
@@ -361,6 +362,18 @@ end;
 function TWinCanvas.DC: HDC;
 begin
   if FDC <> 0 then Result := FDC else Result := FMeasDC;
+end;
+
+procedure TWinCanvas.ForgetImage(const Src: string);
+var i, h: Integer;
+begin
+  inherited ForgetImage(Src);
+  if not FImageSrc.Find(Src, i) then Exit;
+  h := Integer(PtrInt(FImageSrc.Objects[i]));
+  FImageSrc.Delete(i);
+  if (h < 0) or (h > High(FImages)) or (FImages[h].Img = nil) then Exit;
+  GdipDisposeImage(FImages[h].Img);
+  FImages[h].Img := nil;
 end;
 
 function TWinCanvas.LoadImage(const Src: string): Integer;
