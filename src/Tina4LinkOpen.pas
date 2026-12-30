@@ -33,8 +33,8 @@ procedure Tina4OpenUrl(const Url: string);
 procedure Tina4DefaultLinkHandler(const Href, Target: string);
 procedure Tina4InstallLinkOpener;
 
-{ Put text on the OS clipboard through the platform tool (pbcopy / xclip|xsel /
-  clip). Shell-side, same as Tina4OpenUrl. Tina4InstallClipboard registers it as
+{ Put text on the OS clipboard: Windows' own call, pbcopy on a Mac, and wl-copy,
+  xclip or xsel elsewhere (the X11 shell in Tina4App needs none of them). Shell-side, same as Tina4OpenUrl. Tina4InstallClipboard registers it as
   the core's clipboard hook so TinaCopySelection (Cmd/Ctrl+C) copies. }
 procedure Tina4SetClipboardText(const Text: string);
 procedure Tina4InstallClipboard;
@@ -69,34 +69,57 @@ begin
   Tina4SetLinkHandler(@Tina4DefaultLinkHandler);
 end;
 
+{$IFDEF WINDOWS}
 procedure Tina4SetClipboardText(const Text: string);
-var f: string; fs: TFileStream;
+var u: UnicodeString; h: HGLOBAL; p: Pointer; tries: Integer; owner, ours: HWND;
 begin
   if Text = '' then Exit;
-  // write the (UTF-8) text to a temp file, then feed it to the platform tool —
-  // a file avoids any shell-quoting hazard with newlines/quotes in the selection
-  f := GetTempDir + 'tina4-clip.txt';
-  try
-    fs := TFileStream.Create(f, fmCreate);
-    try
-      if Length(Text) > 0 then fs.WriteBuffer(Text[1], Length(Text));
-    finally
-      fs.Free;
-    end;
-  except
-    Exit;
+  u := UTF8Decode(AdjustLineBreaks(Text, tlbsCRLF));
+  // emptied for no window, the clipboard belongs to no one and Windows may refuse what is put in it
+  ours := 0; owner := GetActiveWindow;
+  if owner = 0 then begin ours := CreateWindowExW(0, 'STATIC', nil, 0, 0, 0, 0, 0, HWND(-3) { HWND_MESSAGE }, 0, HInstance, nil); owner := ours; end;
+  tries := 0;
+  while not OpenClipboard(owner) do            // another program may hold it for a moment
+  begin
+    Inc(tries); if tries = 10 then begin if ours <> 0 then DestroyWindow(ours); Exit; end;
+    Sleep(10);
   end;
-  {$IFDEF WINDOWS}
-  ShellExecuteW(0, 'open', 'cmd.exe',
-    PWideChar(UTF8Decode('/c clip < "' + f + '"')), nil, 0 { SW_HIDE });
-  {$ELSE}{$IFDEF DARWIN}
-  fpSystem('pbcopy < ' + QuotedStr(f));
-  {$ELSE}
-  // X11: prefer xclip, fall back to xsel; either sets the CLIPBOARD selection
-  fpSystem('(xclip -selection clipboard < ' + QuotedStr(f) +
-           ' || xsel --clipboard --input < ' + QuotedStr(f) + ') >/dev/null 2>&1');
-  {$ENDIF}{$ENDIF}
+  try
+    EmptyClipboard;
+    h := GlobalAlloc(GMEM_MOVEABLE, (Length(u) + 1) * SizeOf(WideChar));
+    if h = 0 then Exit;
+    p := GlobalLock(h);
+    if p <> nil then begin Move(PWideChar(u)^, p^, (Length(u) + 1) * SizeOf(WideChar)); GlobalUnlock(h); end;
+    if (p = nil) or (SetClipboardData(CF_UNICODETEXT, h) = 0) then GlobalFree(h);     // once it is set, it is Windows'
+  finally
+    CloseClipboard;
+    if ours <> 0 then DestroyWindow(ours);
+  end;
 end;
+{$ELSE}
+procedure Tina4SetClipboardText(const Text: string);
+{$IFDEF DARWIN}var f: file;{$ELSE}var n: string; fs: TFileStream;{$ENDIF}
+begin
+  if Text = '' then Exit;
+  {$IFDEF DARWIN}
+  // a program started from the Dock has no locale, and pbcopy then takes UTF-8 for Mac Roman
+  if POpen(f, 'LC_CTYPE=UTF-8 pbcopy', 'W') <> 0 then Exit;
+  BlockWrite(f, Text[1], Length(Text));
+  PClose(f);
+  {$ELSE}
+  // the X11 shell keeps the text itself (Tina4App); this is for a program without one
+  n := GetTempFileName;
+  try
+    fs := TFileStream.Create(n, fmCreate or $180);       // $180: only this person can read it
+    try fs.WriteBuffer(Text[1], Length(Text)); finally fs.Free; end;
+    fpSystem('(wl-copy < ' + QuotedStr(n) + ' || xclip -selection clipboard < ' + QuotedStr(n) +
+             ' || xsel --clipboard --input < ' + QuotedStr(n) + ') >/dev/null 2>&1');
+  except
+  end;
+  SysUtils.DeleteFile(n);
+  {$ENDIF}
+end;
+{$ENDIF}
 
 procedure Tina4InstallClipboard;
 begin

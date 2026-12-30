@@ -213,6 +213,16 @@ end;
                           then the run ends with exit code 3)
   Render() re-renders the frame after each action; Save(file) writes an image.
   This is deterministic UI automation - the same events, no human. }
+{ A script copies into here, so playing one never touches the user's clipboard. }
+var GScriptCopied: string = '';
+procedure ScriptCopied(const Text: string); begin GScriptCopied := Text; end;
+procedure SaveCopied(const Path: string);
+var fs: TFileStream;
+begin
+  fs := TFileStream.Create(Path, fmCreate);
+  try if GScriptCopied <> '' then fs.WriteBuffer(GScriptCopied[1], Length(GScriptCopied)); finally fs.Free; end;
+end;
+
 procedure RunScript(const Path: string; Render: TRenderProc; Save: TSaveProc);
 var sl: TStringList; i, k: Integer; line, cmd, rest: string;
   function Arg(n: Integer): string;
@@ -248,6 +258,7 @@ begin
   try
     sl.LoadFromFile(Path);
     limit := 60000;
+    Tina4SetClipboardHandler(@ScriptCopied);
     Render();                                   // initial frame
     for i := 0 to sl.Count - 1 do
     begin
@@ -284,6 +295,7 @@ begin
         Render();
       end
       else if cmd = 'snap' then Save(Arg(1))
+      else if cmd = 'copied' then SaveCopied(Trim(Copy(line, 8, MaxInt)))    // what was copied last, into a file
       else if cmd = 'tap' then
       begin
         if not TinaRectOf(Arg(1), tx, ty, tw, th) then
@@ -797,9 +809,58 @@ begin Result := Trim(OutputOf('zenity --file-selection --directory', True)); end
 function LinuxPickFile: string;
 begin Result := Trim(OutputOf('zenity --file-selection', True)); end;
 
-{ The clipboard belongs to whichever window filled it; ask through a helper. }
+{ The clipboard belongs to whichever window filled it. When that is ours, we hand
+  the text to every program that asks for it, for as long as we run; no helper is
+  needed. Read another window's through one. }
+type
+  TXSelectionRequest = record
+    kind: cint; serial: culong; sent: cint; dpy: PXDisplay;
+    owner, requestor, selection, target, prop: TXID; time: culong;
+  end;
+  TXSelectionNotify = record
+    kind: cint; serial: culong; sent: cint; dpy: PXDisplay;
+    requestor, selection, target, prop: TXID; time: culong;
+    rest: array[0..15] of culong;               // an XEvent is 24 longs
+  end;
+const
+  SelectionClear_ = 29; SelectionRequest_ = 30; SelectionNotify_ = 31;
+function XSetSelectionOwner(d: PXDisplay; sel, owner: TXID; time: culong): cint; cdecl; external 'X11';
+function XChangeProperty(d: PXDisplay; w, prop, kind: TXID; format, mode: cint; data: Pointer; n: cint): cint; cdecl; external 'X11';
+function XSendEvent(d: PXDisplay; w: TXID; propagate: cint; mask: clong; ev: Pointer): cint; cdecl; external 'X11';
+function XMaxRequestSize(d: PXDisplay): clong; cdecl; external 'X11';
+function XExtendedMaxRequestSize(d: PXDisplay): clong; cdecl; external 'X11';
+
+var
+  GClipText: string = ''; GClipDpy: PXDisplay = nil; GClipWin: TXID = 0;
+
+procedure LinuxSetClipboard(const Text: string);
+begin
+  if (Text = '') or (GClipDpy = nil) then Exit;
+  GClipText := Text;
+  XSetSelectionOwner(GClipDpy, XInternAtom(GClipDpy, 'CLIPBOARD', 0), GClipWin, 0);
+  XFlush(GClipDpy);
+end;
+
+procedure LinuxGiveClipboard(const R: TXSelectionRequest);
+var a: TXSelectionNotify; utf8, targets, atom: TXID; list: array[0..2] of TXID; room: clong;
+begin
+  FillChar(a, SizeOf(a), 0);
+  a.kind := SelectionNotify_; a.dpy := R.dpy; a.requestor := R.requestor; a.selection := R.selection; a.target := R.target; a.time := R.time;
+  utf8 := XInternAtom(R.dpy, 'UTF8_STRING', 0); targets := XInternAtom(R.dpy, 'TARGETS', 0); atom := 4;   // XA_ATOM
+  a.prop := R.prop; if a.prop = 0 then a.prop := R.target;       // how older programs ask
+  list[0] := targets; list[1] := utf8; list[2] := XInternAtom(R.dpy, 'text/plain;charset=utf-8', 0);
+  room := XExtendedMaxRequestSize(R.dpy); if room = 0 then room := XMaxRequestSize(R.dpy);                 // in 4-byte units
+  if (GClipText <> '') and (R.target = targets) then XChangeProperty(R.dpy, R.requestor, a.prop, atom, 32, 0, @list[0], 3)
+  else if (GClipText <> '') and ((R.target = utf8) or (R.target = list[2])) and (Length(GClipText) < (room - 16) * 4) then
+    XChangeProperty(R.dpy, R.requestor, a.prop, R.target, 8, 0, @GClipText[1], Length(GClipText))
+  else a.prop := 0;                                               // "I haven't got that"
+  XSendEvent(R.dpy, R.requestor, 0, 0, @a);
+  XFlush(R.dpy);
+end;
+
 function LinuxClipboardText: string;
 begin
+  if GClipText <> '' then Exit(GClipText);                        // our own: asking a helper would wait for ourselves
   Result := OutputOf('wl-paste -n', False);
   if Result = '' then Result := OutputOf('xclip -o -selection clipboard', False);
   if Result = '' then Result := OutputOf('xsel -ob', False);
@@ -918,7 +979,8 @@ begin
   DumpHtmlAndExitIfRequested;    // --dump-html: write HTML, exit (no window)
   Tina4SetPickFileHandler(@LinuxPickFile);
   Tina4SetPickFolderHandler(@LinuxPickFolder);
-  Tina4InstallClipboard;
+  GClipDpy := dpy; GClipWin := win;
+  Tina4SetClipboardHandler(@LinuxSetClipboard);
   Tina4InstallLinkOpener;
   xfd := XConnectionNumber(dpy);
   while True do
@@ -958,6 +1020,8 @@ begin
       KeyPress_: begin LinuxKey(@ev); Render; end;
       MotionNotify_: if mouseDown then begin TinaTouch(2, LI32(ev, OFF_X), LI32(ev, OFF_Y)); Render; end
         else begin TinaHover(LI32(ev, OFF_X), LI32(ev, OFF_Y)); if TinaTakeMoveRepaint then Render; end;
+      SelectionRequest_: LinuxGiveClipboard(TXSelectionRequest(Pointer(@ev)^));
+      SelectionClear_: GClipText := '';                           // another program has copied something
       ClientMessage_: if TXID(PPtrUInt(PByte(@ev) + OFF_CM_DATA0)^) = wmDelete then Break;
     end;
   end;
