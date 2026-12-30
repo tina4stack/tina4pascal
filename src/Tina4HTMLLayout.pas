@@ -191,6 +191,7 @@ type
     constructor Create(Canvas: TTina4Canvas; Sheet: TCSSStyleSheet);
     destructor Destroy; override;
     function Build(Root: THTMLTag; ViewportW: Single; ViewportH: Single = 0): TLayoutBox;
+    function BuildPass(Root: THTMLTag; ViewportW, ViewportH: Single): TLayoutBox;
     { Recompute styles only (hover/active/focus flips) without relayout —
       geometry is untouched, so this is cheap enough for mouse-move. }
     procedure RefreshStyles(Box: TLayoutBox); overload;
@@ -1326,7 +1327,7 @@ var fam: string; w: Integer;
 begin
   fam := FCanvas.FontFamily; w := FCanvas.FontWeight;
   FCanvas.FontFamily := St.FontFamily; FCanvas.FontWeight := St.FontWeight;
-  Result := FCanvas.MeasureText(Txt, FontSize, FontStylesOf(St));
+  Result := FCanvas.Measure(Txt, FontSize, FontStylesOf(St));
   FCanvas.FontFamily := fam; FCanvas.FontWeight := w;
 end;
 
@@ -2572,10 +2573,10 @@ begin
         for vi := 0 to High(fv) do if fv[vi].Foldable then begin hasFold := True; Break; end;
         gutterW := 0;
         if showNums then
-          gutterW := FCanvas.MeasureText(IntToStr(lines.Count) + ' ',
+          gutterW := FCanvas.Measure(IntToStr(lines.Count) + ' ',
                        St.FontSize, FontStylesOf(St)).Width + 10;
         foldW := 0;   // a fixed arrow column, only when something can fold
-        if hasFold then foldW := FCanvas.MeasureText('▾ ', St.FontSize, FontStylesOf(St)).Width;
+        if hasFold then foldW := FCanvas.Measure('▾ ', St.FontSize, FontStylesOf(St)).Width;
         // auto-scroll on VISIBLE rows so the caret line stays in view while typing
         firstVis := 0;
         if Length(fv) > rows then firstVis := Length(fv) - rows;
@@ -2619,7 +2620,7 @@ begin
             run.Text := tk.Text;
             run.X := cx;
             Result.Runs.Add(run);
-            cx := cx + FCanvas.MeasureText(tk.Text, St.FontSize, run.Styles).Width;
+            cx := cx + FCanvas.Measure(tk.Text, St.FontSize, run.Styles).Width;
           end;
           // a collapsed header trails a dim ⋯ so the hidden block is discoverable
           if fv[vi].Collapsed then
@@ -2645,7 +2646,7 @@ begin
   begin
     run.FontSize := St.FontSize;
     run.Styles := FontStylesOf(St);
-    m := FCanvas.MeasureText(run.Text, St.FontSize, run.Styles);
+    m := FCanvas.Measure(run.Text, St.FontSize, run.Styles);
     run.X := St.BorderWidths.Left + St.Padding.Left;
     // vertically centre the single-line caption/value in the control box so
     // top/bottom padding read as uniform (buttons, inputs, file, select).
@@ -2667,7 +2668,7 @@ begin
         if Tag.IsFocused then
         begin
           i := EditPrefix(Tag, StrToIntDef(Tag.GetAttribute('_caret'), MaxInt));
-          run.X := run.X - Max(0, FCanvas.MeasureText(Copy(txt, 1, i), St.FontSize, run.Styles).Width
+          run.X := run.X - Max(0, FCanvas.Measure(Copy(txt, 1, i), St.FontSize, run.Styles).Width
                                   + 3 - (Result.W - padH));
         end;
       end;
@@ -2713,14 +2714,14 @@ begin
     // a word with the spaces after it
     wordEnd := i;
     while (wordEnd <= Length(Txt)) and not (Txt[wordEnd] in [' ', #10]) do Inc(wordEnd);
-    w := FCanvas.MeasureText(Copy(Txt, i, wordEnd - i), FontSize, Styles).Width;
+    w := FCanvas.Measure(Copy(Txt, i, wordEnd - i), FontSize, Styles).Width;
     if (x > 0) and (x + w > Width) then Cut(i);
     if w > Width then
       while i < wordEnd do                // too wide for any line: letter by letter
       begin
         step := 1;
         while (i + step < wordEnd) and ((Ord(Txt[i + step]) and $C0) = $80) do Inc(step);
-        w := FCanvas.MeasureText(Copy(Txt, i, step), FontSize, Styles).Width;
+        w := FCanvas.Measure(Copy(Txt, i, step), FontSize, Styles).Width;
         if (x > 0) and (x + w > Width) then Cut(i);
         x := x + w; Inc(i, step);
       end
@@ -2730,7 +2731,7 @@ begin
     end;
     while (i <= Length(Txt)) and (Txt[i] = ' ') do
     begin
-      x := x + FCanvas.MeasureText(' ', FontSize, Styles).Width; Inc(i);
+      x := x + FCanvas.Measure(' ', FontSize, Styles).Width; Inc(i);
     end;
   end;
   Cut(Length(Txt) + 1);                    // the last line, empty after a final line end
@@ -2971,7 +2972,7 @@ begin
     if IsTextNode(c) then
     begin
       if Trim(c.Text) = '' then Continue;
-      cs := St; w := FCanvas.MeasureText(Trim(c.Text), St.FontSize, FontStylesOf(St)).Width;
+      cs := St; w := FCanvas.Measure(Trim(c.Text), St.FontSize, FontStylesOf(St)).Width;
     end
     else
     begin
@@ -3418,7 +3419,7 @@ begin
                 txt := ApplyTextTransform(txt, cs.TextTransform);
               FCanvas.FontFamily := cs.FontFamily; FCanvas.FontWeight := cs.FontWeight;
               FCanvas.LetterSpacing := cs.LetterSpacing;
-              m := FCanvas.MeasureText(txt, cs.FontSize, FontStylesOf(cs));
+              m := FCanvas.Measure(txt, cs.FontSize, FontStylesOf(cs));
               FCanvas.FontFamily := ''; FCanvas.FontWeight := 0; FCanvas.LetterSpacing := 0;
             finally sb.Free; end;
             // reserve room for any explicitly-sized replaced graphic inside
@@ -4788,7 +4789,7 @@ var
     qm: TTina4TextMetrics;
   begin
     FCanvas.FontFamily := St.FontFamily;
-    qm := FCanvas.MeasureText(Q, St.FontSize, FontStylesOf(St));
+    qm := FCanvas.Measure(Q, St.FontSize, FontStylesOf(St));
     FCanvas.FontFamily := '';
     qi.Text := Q; qi.Box := nil; qi.W := qm.Width; qi.H := LineHeightOf(St);
     qi.Ascent := InlineBaseline(qi.H, qm);
@@ -4819,8 +4820,8 @@ var
     procedure AddRun(const s: string; isLo: Boolean);
     begin
       if s = '' then Exit;
-      if isLo then w := w + FCanvas.MeasureText(UpperCase(s), St.FontSize * SC_SCALE, FontStylesOf(St) - [tfsSmallCaps]).Width
-      else       w := w + FCanvas.MeasureText(s, St.FontSize, FontStylesOf(St) - [tfsSmallCaps]).Width;
+      if isLo then w := w + FCanvas.Measure(UpperCase(s), St.FontSize * SC_SCALE, FontStylesOf(St) - [tfsSmallCaps]).Width
+      else       w := w + FCanvas.Measure(s, St.FontSize, FontStylesOf(St) - [tfsSmallCaps]).Width;
     end;
   begin
     w := 0; runTxt := ''; runLower := False; started := False;
@@ -4850,7 +4851,7 @@ var
       if isLo then begin disp := UpperCase(s); sz := it.FontSize * SC_SCALE; end
       else       begin disp := s; sz := it.FontSize; end;
       FCanvas.FontFamily := it.FontFamily; FCanvas.FontWeight := it.FontWeight; FCanvas.LetterSpacing := it.LetterSpacing;
-      m := FCanvas.MeasureText(disp, sz, it.Styles - [tfsSmallCaps]);
+      m := FCanvas.Measure(disp, sz, it.Styles - [tfsSmallCaps]);
       FCanvas.FontFamily := ''; FCanvas.FontWeight := 0; FCanvas.LetterSpacing := 0;
       r.Text := disp; r.X := cx; r.Y := lineTop + maxAscent - m.Ascent;
       r.FontSize := sz; r.Styles := it.Styles - [tfsSmallCaps]; r.Color := it.Color;
@@ -4883,7 +4884,7 @@ var
     FCanvas.LetterSpacing := St.LetterSpacing;
     FCanvas.FontFamily := St.FontFamily;
     FCanvas.FontWeight := St.FontWeight;
-    tm := FCanvas.MeasureText(W, St.FontSize, FontStylesOf(St));
+    tm := FCanvas.Measure(W, St.FontSize, FontStylesOf(St));
     FCanvas.LetterSpacing := 0;
     FCanvas.FontFamily := '';
     FCanvas.FontWeight := 0;
@@ -4965,7 +4966,7 @@ var
       chLen := SeenCharLen(W, p);
       ch := Copy(W, p, chLen);
       if (piece <> '') and
-         (FCanvas.MeasureText(piece + ch, St.FontSize, FontStylesOf(St)).Width > AvailW) then
+         (FCanvas.Measure(piece + ch, St.FontSize, FontStylesOf(St)).Width > AvailW) then
       begin
         FCanvas.FontFamily := ''; FCanvas.LetterSpacing := 0;
         AddTextItem(piece, St, sp);
@@ -5209,7 +5210,7 @@ var
             FCanvas.FontFamily := St.FontFamily; FCanvas.FontWeight := St.FontWeight;
             Continue;
           end;
-          m := FCanvas.MeasureText(words[i], St.FontSize, FontStylesOf(St));
+          m := FCanvas.Measure(words[i], St.FontSize, FontStylesOf(St));
           // overflow-wrap / word-break: a single word wider than the line is
           // broken between characters instead of overflowing the box.
           if (m.Width > CW) and (CW > 0) and
@@ -5608,9 +5609,9 @@ var
   function WordGap(const w: TInlineItem): Single;
   begin
     if w.Box <> nil then   // a box has no font of its own here
-      Exit(FCanvas.MeasureText(' ', w.FontSize, w.Styles).Width);
+      Exit(FCanvas.Measure(' ', w.FontSize, w.Styles).Width);
     FCanvas.FontFamily := w.FontFamily; FCanvas.FontWeight := w.FontWeight;
-    Result := FCanvas.MeasureText(' ', w.FontSize, w.Styles).Width;
+    Result := FCanvas.Measure(' ', w.FontSize, w.Styles).Width;
     FCanvas.FontFamily := ''; FCanvas.FontWeight := 0;
   end;
 
@@ -5638,7 +5639,7 @@ var
       it := items[idx];
       FCanvas.FontFamily := it.FontFamily; FCanvas.FontWeight := it.FontWeight;
       FCanvas.LetterSpacing := it.LetterSpacing;
-      it.W := it.W + FCanvas.MeasureText('-', it.FontSize, it.Styles).Width;
+      it.W := it.W + FCanvas.Measure('-', it.FontSize, it.Styles).Width;
       FCanvas.FontFamily := ''; FCanvas.FontWeight := 0; FCanvas.LetterSpacing := 0;
       it.Text := it.Text + '-';
       items[idx] := it;
@@ -6298,7 +6299,7 @@ begin
     // room for it at the content start (drawn there instead of outdented).
     if st.ListStyleInside and (box.MarkerText <> '') then
       st.Padding.Left := st.Padding.Left +
-        FCanvas.MeasureText(box.MarkerText + ' ', st.FontSize, []).Width;
+        FCanvas.Measure(box.MarkerText + ' ', st.FontSize, []).Width;
   end;
   // <summary> disclosure triangle, reflecting the parent <details> open state
   if SameText(Tag.TagName, 'summary') and (Tag.Parent <> nil) then
@@ -6861,6 +6862,18 @@ begin
 end;
 
 function TLayoutEngine.Build(Root: THTMLTag; ViewportW: Single; ViewportH: Single = 0): TLayoutBox;
+var before: Int64;
+begin
+  if (FSheet <> nil) and (FSheet.FontFaceCount > 0) then FCanvas.ForgetMeasures;   // its fonts may have come in since
+  before := StyleMemoBegin;
+  try
+    Result := BuildPass(Root, ViewportW, ViewportH);
+  finally
+    StyleMemoEnd(before);
+  end;
+end;
+
+function TLayoutEngine.BuildPass(Root: THTMLTag; ViewportW, ViewportH: Single): TLayoutBox;
 var
   base: TComputedStyle;
   usedH: Single;

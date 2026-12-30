@@ -42,7 +42,18 @@ type
   TTina4Point = record X, Y: Single; end;
   TTina4PointArray = array of TTina4Point;
 
+  TTina4Measure = record
+    Known: Boolean;
+    Words, Family: string;
+    Size, Spacing: Single;
+    Styles_: TTina4FontStyles;
+    Weight: Integer;
+    Got: TTina4TextMetrics;
+  end;
+
   TTina4Canvas = class
+  private
+    FMeasures: array of TTina4Measure;   // what Measure remembers
   public
     { Extra spacing between characters (CSS letter-spacing), applied by
       DrawText/MeasureText. Set around a run, reset to 0 after. }
@@ -108,6 +119,11 @@ type
       Styles: TTina4FontStyles; Color: TTina4Color); virtual; abstract;
     function MeasureText(const Text: string; FontSize: Single;
       Styles: TTina4FontStyles): TTina4TextMetrics; virtual; abstract;
+    { MeasureText, remembered: a layout asks for the same words again and again, and
+      a system takes its time over each. Depends on FontFamily, FontWeight and LetterSpacing too.
+      ForgetMeasures when a font may have changed under its name. }
+    function Measure(const Text: string; FontSize: Single; Styles: TTina4FontStyles): TTina4TextMetrics;
+    procedure ForgetMeasures;
     { Register a font (ttf/otf) under the CSS `Family` name so FontFamily can
       resolve it (for @font-face). `Src` is either a local file path or an
       http(s) URL — the shell fetches + disk-caches a URL the same way it does
@@ -1368,6 +1384,36 @@ destructor TTina4Canvas.Destroy;
 begin
   FBaseSrc.Free;
   inherited Destroy;
+end;
+
+const
+  MEASURES = 4096;                   // places, a power of two; a newcomer takes the place of what was there
+  MEASURE_LONGEST = 200;             // longer texts are seldom asked for twice
+
+function TTina4Canvas.Measure(const Text: string; FontSize: Single; Styles: TTina4FontStyles): TTina4TextMetrics;
+var h: Cardinal; i, st: Integer;
+begin
+  if Length(Text) > MEASURE_LONGEST then Exit(MeasureText(Text, FontSize, Styles));
+  if FMeasures = nil then SetLength(FMeasures, MEASURES);
+  st := 0; Move(Styles, st, Min(SizeOf(Styles), SizeOf(st)));
+  h := 2166136261;
+  {$push}{$q-}{$r-}
+  for i := 1 to Length(Text) do h := (h xor Ord(Text[i])) * 16777619;
+  h := (h xor Cardinal(Round(FontSize * 64))) * 16777619;
+  h := (h xor Cardinal(st) xor Cardinal(FontWeight shl 8)) * 16777619;
+  h := h xor (h shr 15);
+  {$pop}
+  with FMeasures[h and (MEASURES - 1)] do
+  begin
+    if Known and (Size = FontSize) and (Styles_ = Styles) and (Weight = FontWeight) and (Spacing = LetterSpacing) and (Words = Text) and (Family = FontFamily) then Exit(Got);
+    Result := MeasureText(Text, FontSize, Styles);
+    Known := True; Size := FontSize; Styles_ := Styles; Weight := FontWeight; Spacing := LetterSpacing; Words := Text; Family := FontFamily; Got := Result;
+  end;
+end;
+
+procedure TTina4Canvas.ForgetMeasures;
+begin
+  FMeasures := nil;
 end;
 
 function TTina4Canvas.RegisterFont(const Family, Src: string): Boolean;

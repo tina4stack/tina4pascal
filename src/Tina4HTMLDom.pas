@@ -94,6 +94,10 @@ type
     /// this points at the #text node its letter was sliced from, so InjectPseudo
     /// can prepend the letter back and stay idempotent across rebuilds.</summary>
     FLetterSrc: THTMLTag;
+    /// <summary>The style last worked out for this tag, and the pass of StyleMemoBegin
+    /// it belongs to. Owned; only TComputedStyle.ForTag uses it.</summary>
+    FMemo: TObject;
+    FMemoPass: Int64;
     /// <summary>Creates an empty tag with initialised dictionaries and child list.</summary>
     constructor Create;
     /// <summary>Frees all children recursively and the internal dictionaries.</summary>
@@ -497,6 +501,7 @@ type
     function HasUniformRadius: Boolean;
     function MaxCornerRadius: Single;
     class function Default: TComputedStyle; static;
+    class function WorkOut(Tag: THTMLTag; const ParentStyle: TComputedStyle; StyleSheet: TCSSStyleSheet): TComputedStyle; static;
     class function ForTag(Tag: THTMLTag; const ParentStyle: TComputedStyle; StyleSheet: TCSSStyleSheet = nil): TComputedStyle; static;
     class procedure ApplyDeclarations(Decls: TCSSDeclarations; var Style: TComputedStyle; const ParentStyle: TComputedStyle; GlobalVars: TDictionary<string, string> = nil); static;
     { Apply a raw "k:v;k:v" declaration block onto a copy of Base (used to resolve
@@ -514,6 +519,14 @@ procedure SetCalcContext(VpW, VpH: Single);
 { Set platform safe-area insets used by env(safe-area-inset-*).  Desktop and
   shells without an inset call this with zeros. }
 procedure SetSafeAreaInsets(Top, Right, Bottom, Left: Single);
+{ Between these two a tag's style is worked out once for the same parent style and
+  sheet. A layout asks for it at every level it measures, and nothing it depends on
+  changes meanwhile. They nest: End takes what Begin gave. }
+function StyleMemoBegin: Int64;
+procedure StyleMemoEnd(Before: Int64);
+var
+  StyleMemoOff: Boolean = False;     // for tests: work every style out afresh
+  StylesWorkedOut: Int64 = 0;        // for tests: how many were
 { Resolve a ParseLength result: if it was a deferred %-bearing calc() marker,
   evaluate it now against PctBase; otherwise return V unchanged. }
 function ResolveCalc(V, PctBase: Single): Single;
@@ -605,6 +618,7 @@ begin
   Children.Free;
   Style.Free;
   Attributes.Free;
+  FMemo.Free;
   inherited;
 end;
 
@@ -3322,13 +3336,51 @@ begin
   end;
 end;
 
+type
+  { Keeps the parent style itself, so its strings stay where they are and comparing
+    the bytes is comparing the styles. }
+  TStyleMemo = class
+    Parent, Style: TComputedStyle;
+    Sheet: TCSSStyleSheet;
+  end;
+
+var
+  GMemoPass: Int64 = 0;              // 0: outside a layout, nothing is kept
+  GMemoPasses: Int64 = 0;
+
+function StyleMemoBegin: Int64;
+begin
+  Result := GMemoPass;
+  Inc(GMemoPasses); GMemoPass := GMemoPasses;
+end;
+
+procedure StyleMemoEnd(Before: Int64);
+begin
+  GMemoPass := Before;
+end;
+
 class function TComputedStyle.ForTag(Tag: THTMLTag; const ParentStyle: TComputedStyle; StyleSheet: TCSSStyleSheet): TComputedStyle;
+var
+  m: TStyleMemo;
+begin
+  if (GMemoPass = 0) or (Tag = nil) or StyleMemoOff then Exit(WorkOut(Tag, ParentStyle, StyleSheet));
+  m := TStyleMemo(Tag.FMemo);
+  if (m <> nil) and (Tag.FMemoPass = GMemoPass) and (m.Sheet = StyleSheet) and
+     (CompareByte(m.Parent, ParentStyle, SizeOf(TComputedStyle)) = 0) then Exit(m.Style);
+  if m = nil then begin m := TStyleMemo.Create; Tag.FMemo := m; end;
+  m.Style := WorkOut(Tag, ParentStyle, StyleSheet);
+  m.Parent := ParentStyle; m.Sheet := StyleSheet; Tag.FMemoPass := GMemoPass;
+  Result := m.Style;
+end;
+
+class function TComputedStyle.WorkOut(Tag: THTMLTag; const ParentStyle: TComputedStyle; StyleSheet: TCSSStyleSheet): TComputedStyle;
 var
   TN, Temp, BtnClass: string;
   Level: Integer;
   BdrW: Single;
   CSSDecls: TCSSDeclarations;
 begin
+  Inc(StylesWorkedOut);
   // FPC port note: zero the fields the Delphi original left uninitialised
   // (see Default) for determinism.
   Result.BoxShadow.OffsetX := 0;
