@@ -4878,9 +4878,46 @@ var
     end;
   end;
 
+  { Bytes of the one character a reader sees at P: a letter with its accents, an
+    emoji with its colour, skin tone or joined parts, a flag of two letters. }
+  function SeenCharLen(const W: string; P: Integer): Integer;
+  var q: Integer; joined, flag: Boolean;
+
+    function CharAt(At: Integer; out Len: Integer): Cardinal;
+    var k: Integer;
+    begin
+      Result := Ord(W[At]); Len := 1;
+      case Ord(W[At]) of
+        $C0..$DF: begin Len := 2; Result := Result and $1F; end;
+        $E0..$EF: begin Len := 3; Result := Result and $0F; end;
+        $F0..$F7: begin Len := 4; Result := Result and $07; end;
+      end;
+      if At + Len - 1 > Length(W) then Len := Length(W) - At + 1;
+      for k := 1 to Len - 1 do Result := (Result shl 6) or (Ord(W[At + k]) and $3F);
+    end;
+
+  var c: Cardinal; n: Integer;
+  begin
+    c := CharAt(P, n); q := P + n;
+    flag := (c >= $1F1E6) and (c <= $1F1FF);
+    joined := False;
+    while q <= Length(W) do
+    begin
+      c := CharAt(q, n);
+      if joined then joined := False
+      else if c = $200D then joined := True
+      else if flag and (c >= $1F1E6) and (c <= $1F1FF) then flag := False
+      else if not (((c >= $300) and (c <= $36F)) or ((c >= $20D0) and (c <= $20FF)) or
+                   ((c >= $FE00) and (c <= $FE0F)) or ((c >= $1F3FB) and (c <= $1F3FF)) or
+                   ((c >= $E0020) and (c <= $E007F))) then Break;
+      Inc(q, n);
+    end;
+    Result := q - P;
+  end;
+
   { Break an over-long word (a URL/hash with no spaces) into character-sized
     pieces that each fit AvailW, for overflow-wrap:break-word / word-break:
-    break-all. UTF-8 aware so multibyte glyphs are not split mid-sequence. }
+    break-all. What a reader sees as one character stays in one piece. }
   procedure EmitBrokenWord(const W: string; const St: TComputedStyle;
     SpaceBefore: Boolean; AvailW: Single);
   var
@@ -4892,12 +4929,7 @@ var
     FCanvas.FontFamily := St.FontFamily; FCanvas.LetterSpacing := St.LetterSpacing;
     while p <= Length(W) do
     begin
-      case Ord(W[p]) of
-        $00..$7F: chLen := 1;
-        $C0..$DF: chLen := 2;
-        $E0..$EF: chLen := 3;
-      else chLen := 4;
-      end;
+      chLen := SeenCharLen(W, p);
       ch := Copy(W, p, chLen);
       if (piece <> '') and
          (FCanvas.MeasureText(piece + ch, St.FontSize, FontStylesOf(St)).Width > AvailW) then
@@ -4912,6 +4944,13 @@ var
     end;
     FCanvas.FontFamily := ''; FCanvas.LetterSpacing := 0;
     if piece <> '' then AddTextItem(piece, St, sp);
+  end;
+
+  { overflow-wrap / word-break let a word wider than the line be broken. }
+  function MayBreakWord(const St: TComputedStyle): Boolean;
+  begin
+    Result := SameText(St.OverflowWrap, 'break-word') or SameText(St.OverflowWrap, 'anywhere') or
+              SameText(St.WordBreak, 'break-all') or SameText(St.WordBreak, 'break-word');
   end;
 
   { Emit a hard line break (\n in preformatted text, or <br>). }
@@ -4996,6 +5035,12 @@ var
         end
         else begin Result := Result + Line[i]; Inc(col); end;
     end;
+    { A word of the text; where lines may wrap, one too long for its line is broken. }
+    procedure AddWord(const W: string);
+    begin
+      if (Mode <> 'pre') and (CW > 0) and (W <> '') and (W[1] <> ' ') and MayBreakWord(St) then EmitBrokenWord(W, St, False, CW)
+      else AddTextItem(W, St, False);
+    end;
   begin
     s := StringReplace(Raw, #13#10, #10, [rfReplaceAll]);
     s := StringReplace(s, #13, #10, [rfReplaceAll]);
@@ -5013,7 +5058,7 @@ var
         if seg <> '' then
         begin
           for tok in seg.Split([' ']) do
-            if tok <> '' then AddTextItem(tok, St, False);
+            if tok <> '' then AddWord(tok);
         end;
         Continue;
       end;
@@ -5025,13 +5070,13 @@ var
       begin
         if (seg[p] = ' ') <> inSpace then
         begin
-          AddTextItem(tok, St, False);
+          AddWord(tok);
           tok := ''; inSpace := seg[p] = ' ';
         end;
         tok := tok + seg[p];
         Inc(p);
       end;
-      if tok <> '' then AddTextItem(tok, St, False);
+      if tok <> '' then AddWord(tok);
     end;
   end;
 
@@ -5135,8 +5180,7 @@ var
           // overflow-wrap / word-break: a single word wider than the line is
           // broken between characters instead of overflowing the box.
           if (m.Width > CW) and (CW > 0) and
-             (SameText(St.OverflowWrap, 'break-word') or SameText(St.OverflowWrap, 'anywhere') or
-              SameText(St.WordBreak, 'break-all') or SameText(St.WordBreak, 'break-word')) then
+             MayBreakWord(St) then
           begin
             EmitBrokenWord(words[i], St, (items.Count > 0) and ((i > 0) or leadingSpace), CW);
             FCanvas.LetterSpacing := St.LetterSpacing;   // restore loop measure context
