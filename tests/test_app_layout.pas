@@ -61,6 +61,22 @@ begin
   TinaSetViewHtml('line', '<div>gone</div>');
   TinaInsert('d'); Frame;
   Check(TinaWantsKeyboard = 0, 'and lets go when it is itself replaced');
+  // a list at the side of a page: both columns are as tall as the row, and their own lists scroll
+  s := '';
+  for i := 1 to 40 do s := s + '<div style="height:30px">row</div>';
+  TinaSetHtml('<body style="margin:0;display:flex;flex-direction:column;height:100vh"><div id="bar" style="height:50px">Bar</div>' +
+    '<div id="page" style="flex:1;min-height:0;overflow:hidden;display:flex">' +
+    '<div id="side" style="width:150px;display:flex;flex-direction:column"><div id="top" style="height:20px">Top</div><div id="few" style="flex:1;overflow-y:auto">one</div></div>' +
+    '<div id="main" style="flex:1;margin-left:10px;display:flex;flex-direction:column"><div id="talk" style="flex:1;overflow-y:auto">' + s + '</div><div id="ask" style="height:40px">Ask</div></div></div></body>');
+  Frame;
+  TinaRectOf('side', x, y, w, h); TinaRectOf('few', x2, y2, w2, h2);
+  Check((Abs(h - 350) < 1) and (Abs(h2 - 330) < 1), 'a short column in a row grows to the height of the row, and its list with it');
+  TinaRectOf('ask', x, y, w, h); TinaRectOf('talk', x2, y2, w2, h2);
+  Check((Abs(y + h - 400) < 1) and (Abs(h2 - 310) < 1), 'a long one stays that height, and what is under its list stays in sight');
+  Check((Abs(x - 160) < 1) and (Abs(w - 440) < 1), 'and it keeps its margin and its width');
+  TinaScrollToEnd('talk'); Frame;
+  Check(Abs(TinaScrollTop('talk') - (1200 - 310)) < 1, 'and its rows scroll to the last one');
+
   WriteLn; if Fails = 0 then WriteLn('ALL ', Total, ' PASS') else WriteLn(Fails, ' of ', Total, ' FAILED');
   Halt(Ord(Fails <> 0));
 end.

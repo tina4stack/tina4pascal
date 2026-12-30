@@ -3201,6 +3201,7 @@ var
   lineHA: array of Single;
   crossAvail, freeCross, startY, lineGap: Single;
   wrapH: Single;   // column-wrap: the definite height items wrap against
+  rowH: Single;    // the set height of a row
 begin
   st := TComputedStyle.ForTag(Tag, ParentStyle, FSheet);
   if LowerCase(st.Display) = 'none' then Exit(0);
@@ -3531,6 +3532,38 @@ begin
     // its own align-items/justify-content can centre against that height (see the
     // column re-flow pass below). ForceContentH is that definite content height.
     if ForceContentH >= 0 then contentH := Max(contentH, ForceContentH);
+    // A column stretched in a row of a set height is laid out at that height, so
+    // that what grows in it grows and what scrolls in it scrolls. At its natural
+    // height a long list pushes the parts under it out of the page.
+    if not isCol then
+    begin
+      rowH := ForceContentH;
+      if (rowH < 0) and (wrapH >= 0) then rowH := wrapH;
+      if rowH >= 0 then
+      begin
+        contentH := rowH;
+        for i := 0 to items.Count - 1 do
+        begin
+          cb := items[i];
+          ia := LowerCase(cb.Style.AlignSelf); if (ia = '') or (ia = 'auto') then ia := ai;
+          if (ia = 'stretch') and not crossFixed[i] and (cb.Tag <> nil) and (Pos('column', LowerCase(cb.Style.FlexDirection)) = 1)
+             and ((LowerCase(cb.Style.Display) = 'flex') or (LowerCase(cb.Style.Display) = 'inline-flex')) then
+          begin
+            relDX := Max(0, cb.Style.Margin.Left) + Max(0, cb.Style.Margin.Right);
+            relDY := Max(0, cb.Style.Margin.Top) + Max(0, cb.Style.Margin.Bottom);
+            relaid := MakeContainerBox(cb.Tag, st, cb.W + relDX, 'flex',
+              Max(0, rowH - relDY - cb.Style.Padding.Vert - cb.Style.BorderWidths.Vert));
+            if relaid <> nil then
+            begin
+              relaid.W := cb.W; ShiftBoxTree(relaid, cb.X - relaid.X, cb.Y - relaid.Y);
+              ridx := box.Children.IndexOf(cb);
+              if ridx >= 0 then begin box.Children[ridx] := relaid; items[i] := relaid; end else relaid.Free;
+            end;
+          end;
+          contentH := Max(contentH, items[i].H);
+        end;
+      end;
+    end;
     // A column of a set height with a scroller in it stays that height: the
     // scroller gives way (its min-height is 0), not the page around the column.
     scrollers := False;
