@@ -24,6 +24,9 @@ uses Tina4HTMLDom;
 var
   { The DOM root the built-ins act on. The host sets it after each parse. }
   BuiltinsRoot: THTMLTag = nil;
+  { Told of an element, with all it holds, just before it is freed, so that whoever
+    still points at it (the pointer, a drag, the laid out boxes) can let go. }
+  TagGoing: procedure(Tag: THTMLTag) = nil;
   { Set True by any built-in that changed the DOM — the host relayouts and clears it. }
   BuiltinsDirty: Boolean = False;
 
@@ -245,6 +248,7 @@ end;
 procedure RemoveNode(Node: THTMLTag);
 begin
   if Node = nil then Exit;
+  if Assigned(TagGoing) then TagGoing(Node);
   Node.Free;   // self-detaches from Parent.Children and frees the subtree
   BuiltinsDirty := True;
 end;
