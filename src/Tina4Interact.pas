@@ -727,6 +727,9 @@ end;
 
 procedure SetHoverTag(T: THTMLTag);
 begin
+  // text straight in a flex row is hit through an element the layout made for it and
+  // frees with the next one: point at the row, which stays
+  while (T <> nil) and (T.Parent <> nil) and (T.Parent.Children.IndexOf(T) < 0) do T := T.Parent;
   if T = GHoverTag then Exit;
   MarkHoverChain(GHoverTag, False);
   GHoverTag := T;
@@ -748,6 +751,48 @@ begin
   end;
   SetHoverTag(T);
 end;
+
+{ All that Tag holds is about to be freed, and Tag as well when Itself. Every reference
+  into it is dropped, and so are the boxes it was laid out in: the pointer can move,
+  or press, before the next layout. }
+procedure LetGoOf(Tag: THTMLTag; Itself: Boolean);
+
+  function Within(T: THTMLTag): Boolean;
+  begin
+    if (T = Tag) and not Itself then Exit(False);
+    while (T <> nil) and (T <> Tag) do T := T.Parent;
+    Result := T <> nil;
+  end;
+
+  procedure DropBoxes(Box: TLayoutBox);
+  var i: Integer;
+  begin
+    if Box = nil then Exit;
+    for i := Box.Children.Count - 1 downto 0 do
+      if Within(Box.Children[i].Tag) then Box.Children.Delete(i)      // the list owns its boxes
+      else DropBoxes(Box.Children[i]);
+  end;
+
+begin
+  if Tag = nil then Exit;
+  if Within(GHoverTag) then       // what held it is still under the pointer, and marked so
+    if Itself then GHoverTag := Tag.Parent else GHoverTag := Tag;
+  if Within(GActiveTag) then GActiveTag := nil;
+  if Within(GHoverElem) then GHoverElem := nil;
+  if Within(GFocusedTag) then GFocusedTag := nil;
+  if Within(GOpenSelect) then begin GOpenSelect := nil; GOptCount := 0; end;
+  if Within(GOpenDate) then GOpenDate := nil;
+  if Within(GRangeDrag) then GRangeDrag := nil;
+  if Within(GResizeTag) then GResizeTag := nil;
+  if Within(GFileTag) then GFileTag := nil;
+  if Within(GAudioTag) then GAudioTag := nil;
+  if Within(GAreaTag) then GAreaTag := nil;
+  if (GDragBox <> nil) and Within(GDragBox.Tag) then GDragBox := nil;
+  DropBoxes(GRoot);
+  GLayoutDirty := True;
+end;
+
+procedure NodeGoing(Tag: THTMLTag); begin LetGoOf(Tag, True); end;
 
 { Clear `checked` from every radio in the same name-group as Tag. }
 procedure ClearRadioGroup(Node: THTMLTag; const GroupName: string);
@@ -1005,6 +1050,7 @@ begin
       if sandboxed then SandboxSubtree(c);
       newNodes.Add(c);
     end;
+    LetGoOf(inc, True);
     parent.Children.Delete(idx);                    // replace <include> with the nodes
     inc.Parent := nil;
     for k := newNodes.Count - 1 downto 0 do
@@ -1131,22 +1177,13 @@ begin
   end;
 end;
 
-{ Free #host's current children (the outgoing screen) and drop any focus / open
-  dropdown that pointed into them, so nothing dangles. Null each Parent first so
-  the self-detaching destructor doesn't mutate the list mid-free (as Parse does). }
+{ Free #host's current children (the outgoing screen), once nothing points into them
+  any more. Null each Parent first so the self-detaching destructor doesn't mutate
+  the list mid-free (as Parse does). }
 procedure ClearHostChildren(host: THTMLTag);
 var i: Integer;
-
-  function Inside(T: THTMLTag): Boolean;
-  begin
-    while (T <> nil) and (T <> host) do T := T.Parent;
-    Result := T <> nil;
-  end;
-
 begin
-  // only what is thrown away lets go: a field elsewhere on the page keeps its caret
-  if Inside(GFocusedTag) and (GFocusedTag <> host) then GFocusedTag := nil;
-  if Inside(GOpenSelect) then GOpenSelect := nil;
+  LetGoOf(host, False);
   for i := host.Children.Count - 1 downto 0 do
   begin
     host.Children[i].Parent := nil;
@@ -1316,7 +1353,8 @@ procedure ParseDoc(W: Single);
 var i: Integer; GImportSL: TStringList; linkHref, linkCss: string;
 begin
   BlurAll;
-  GActiveTag := nil; GHoverTag := nil; GHoverElem := nil;   // old DOM about to be freed — drop refs
+  if GParser <> nil then LetGoOf(GParser.Root, True);       // the old DOM is about to be freed
+  GHoverTag := nil;
   if GParser <> nil then FreeAndNil(GParser);
   if GSheet <> nil then FreeAndNil(GSheet);
   if GEngine <> nil then FreeAndNil(GEngine);
@@ -1772,6 +1810,7 @@ end;
 procedure TinaInit(Canvas: TTina4Canvas);
 begin
   GCanvas := Canvas;
+  TagGoing := @NodeGoing;
   Tina4ScrollbarsVisible := False;   // mobile: clean edge-to-edge scrolling
   EnsureActions;
 end;
