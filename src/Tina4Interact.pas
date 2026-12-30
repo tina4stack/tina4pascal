@@ -2143,11 +2143,18 @@ end;
 
 function BoxOfId(const Id: string): TLayoutBox; forward;
 
+procedure TakeDensity(Density: Single);
+begin
+  if (Density <= 0) or (Density = GDensity) then Exit;
+  GDensity := Density;
+  if GCanvas <> nil then GCanvas.ForgetMeasures;   // a system may round to its own pixels
+end;
+
 procedure TinaFrame(WPx, HPx: Integer; Density: Single);
 var cssW, cssH: Single; toEnd: TLayoutBox;
 begin
   if GCanvas = nil then Exit;
-  if Density > 0 then GDensity := Density;
+  TakeDensity(Density);
   cssW := WPx / GDensity; cssH := HPx / GDensity;
   GViewH := cssH;
   PaintDeviceScale := GDensity;               // core rasterizes <lottie> at native res
@@ -2202,7 +2209,7 @@ var cssW: Single;
 begin
   Result := 0;
   if GCanvas = nil then Exit;
-  if Density > 0 then GDensity := Density;
+  TakeDensity(Density);
   cssW := WPx / GDensity;
   if GHtml = '' then Exit;
   if GDocDirty then ParseDoc(cssW)
@@ -2216,7 +2223,7 @@ begin
   if GCanvas = nil then Exit;
   // no confined region (nothing animating, or CSS anim needs a full frame) → full
   if not AnimRegion(rx, ry, rw, rh) then begin TinaFrame(WPx, HPx, Density); Exit; end;
-  if Density > 0 then GDensity := Density;
+  TakeDensity(Density);
   GViewH := HPx / GDensity;
   PaintDeviceScale := GDensity;
   rx := rx - 3; ry := ry - 3; rw := rw + 6; rh := rh + 6;   // pad for AA/shadow bleed
